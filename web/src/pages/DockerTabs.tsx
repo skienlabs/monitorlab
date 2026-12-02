@@ -9,6 +9,7 @@ import { useAuth } from "../auth";
 import type { Container, Server } from "../types";
 import { Dialog, Empty, ErrorBanner, Loading, Menu, SearchBox, Seg, Spinner, StateChip, useConfirm, usePoll, useToast, Sorted } from "../components/ui";
 import { ago, bytes, plural, shortId } from "../format";
+import { BulkBar, CheckCell, HeadCheck, useBulk } from "../components/Bulk";
 import { NewContainerDialog, NewNetworkDialog, NewVolumeDialog, PullImageDialog } from "./DockerCreate";
 
 export function Toolbar({ children, onRefresh, loading }: { children?: ReactNode; onRefresh: () => void; loading: boolean }) {
@@ -618,9 +619,36 @@ export function ImagesTab({ s }: { s: Server }) {
       .filter((i) => !needle || i.tags.some((t) => t.toLowerCase().includes(needle)) || i.id.includes(needle))
       .sort((a, b) => b.size - a.size);
   }, [data, q, f]);
+  const bulk = useBulk(list.map((i) => i.id));
   if (!s.online) return <Empty icon={<Layers size={26} />} title="Server is offline" />;
   if (!data && !error) return <Loading />;
   const unused = (data ?? []).filter((i) => !i.in_use);
+  const picked = list.filter((i) => bulk.sel.has(i.id));
+  const removePicked = () =>
+    confirm({
+      title: `Delete ${picked.length} image${picked.length === 1 ? "" : "s"}?`,
+      body: `${picked.slice(0, 6).map((i) => i.tags[0] ?? shortId(i.id)).join(", ")}${picked.length > 6 ? ` and ${picked.length - 6} more` : ""}. Images in use by a container are skipped unless you force them. They can be pulled again later.`,
+      confirm: "Delete",
+      danger: true,
+      option: "Force (remove even if used by stopped containers)",
+      action: async (force) => {
+        let ok = 0;
+        const failed: string[] = [];
+        for (const i of picked) {
+          try {
+            await rpc(s.id, { op: "docker_image_remove", id: i.id, force });
+            ok++;
+          } catch (e: any) {
+            failed.push(`${i.tags[0] ?? shortId(i.id)}: ${e.message}`);
+          }
+        }
+        bulk.clear();
+        reload();
+        if (failed.length) throw new Error(`Deleted ${ok}, ${failed.length} failed. ${failed[0]}`);
+        return { ok };
+      },
+      success: (r: any) => `Deleted ${r?.ok ?? picked.length} images`,
+    });
   const unusedSize = unused.reduce((a, i) => a + i.size, 0);
 
   const remove = (i: Image) =>
@@ -661,11 +689,13 @@ export function ImagesTab({ s }: { s: Server }) {
         )}
       </Toolbar>
       {error && <ErrorBanner error={error} onRetry={reload} />}
+      {can("docker.cleanup") && <BulkBar count={picked.length} noun="image" size={bytes(picked.reduce((a, i) => a + i.size, 0))} onDelete={removePicked} onClear={bulk.clear} />}
       <div className="card table-wrap">
         <Sorted rows={list} acc={{ tag: i => i.tags[0], id: i => i.id, size: i => i.size, created: i => i.created, used: i => i.used_by.length }}>{(S) => (
 <table className="table">
           <thead>
             <tr>
+              {can("docker.cleanup") && <HeadCheck b={bulk} label="Select all images" />}
               {S.th("tag", "Repository / tag")}
               {S.th("id", "ID")}
               {S.th("size", "Size", "num")}
@@ -676,7 +706,8 @@ export function ImagesTab({ s }: { s: Server }) {
           </thead>
           <tbody>
             {S.rows.map((i) => (
-              <tr key={i.id}>
+              <tr key={i.id} className={bulk.sel.has(i.id) ? "selected" : ""}>
+                {can("docker.cleanup") && <td><CheckCell checked={bulk.sel.has(i.id)} onChange={() => bulk.toggle(i.id)} label={`Select ${i.tags[0] ?? shortId(i.id)}`} /></td>}
                 <td>
                   {i.tags.length ? (
                     i.tags.map((t) => (
@@ -740,9 +771,36 @@ export function VolumesTab({ s }: { s: Server }) {
       .filter((v) => !needle || v.name.toLowerCase().includes(needle) || v.project?.toLowerCase().includes(needle))
       .sort((a, b) => Number(b.in_use) - Number(a.in_use) || a.name.localeCompare(b.name));
   }, [data, q, f]);
+  const bulk = useBulk(list.filter((v) => !v.in_use).map((v) => v.name));
   if (!s.online) return <Empty icon={<HardDrive size={26} />} title="Server is offline" />;
   if (!data && !error) return <Loading />;
   const unused = (data ?? []).filter((v) => !v.in_use).length;
+  const picked = list.filter((v) => bulk.sel.has(v.name));
+  const removePicked = () =>
+    confirm({
+      title: `Delete ${picked.length} volume${picked.length === 1 ? "" : "s"}?`,
+      body: `${picked.slice(0, 6).map((v) => (v.anonymous ? shortId(v.name) : v.name)).join(", ")}${picked.length > 6 ? ` and ${picked.length - 6} more` : ""}. All data stored in them is permanently deleted.`,
+      confirm: "Delete",
+      danger: true,
+      typeToConfirm: "delete",
+      action: async () => {
+        let ok = 0;
+        const failed: string[] = [];
+        for (const v of picked) {
+          try {
+            await rpc(s.id, { op: "docker_volume_remove", name: v.name });
+            ok++;
+          } catch (e: any) {
+            failed.push(`${v.name}: ${e.message}`);
+          }
+        }
+        bulk.clear();
+        reload();
+        if (failed.length) throw new Error(`Deleted ${ok}, ${failed.length} failed. ${failed[0]}`);
+        return { ok };
+      },
+      success: (r: any) => `Deleted ${r?.ok ?? picked.length} volumes`,
+    });
 
   return (
     <div>
@@ -778,11 +836,13 @@ export function VolumesTab({ s }: { s: Server }) {
         )}
       </Toolbar>
       {error && <ErrorBanner error={error} onRetry={reload} />}
+      {can("docker.cleanup") && <BulkBar count={picked.length} noun="volume" onDelete={removePicked} onClear={bulk.clear} />}
       <div className="card table-wrap">
         <Sorted rows={list} acc={{ name: v => v.name, project: v => v.project, driver: v => v.driver, used: v => v.used_by.length, created: v => v.created ? Date.parse(v.created) : null }}>{(S) => (
 <table className="table">
           <thead>
             <tr>
+              {can("docker.cleanup") && <HeadCheck b={bulk} label="Select all unused volumes" />}
               {S.th("name", "Name")}
               {S.th("project", "Stack")}
               {S.th("driver", "Driver")}
@@ -793,7 +853,8 @@ export function VolumesTab({ s }: { s: Server }) {
           </thead>
           <tbody>
             {S.rows.map((v) => (
-              <tr key={v.name}>
+              <tr key={v.name} className={bulk.sel.has(v.name) ? "selected" : ""}>
+                {can("docker.cleanup") && <td><CheckCell checked={bulk.sel.has(v.name)} disabled={v.in_use} onChange={() => bulk.toggle(v.name)} label={`Select ${v.name}`} /></td>}
                 <td style={{ maxWidth: 360 }}>
                   <div className="mono small ellipsis" title={v.mountpoint}>{v.anonymous ? shortId(v.name) : v.name}</div>
                   {v.anonymous && <span className="chip" style={{ marginTop: 4 }}>anonymous</span>}

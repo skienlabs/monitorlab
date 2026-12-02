@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { CloudDownload, RotateCw, KeyRound, MoreVertical, Pencil, Plus, ServerCog, Trash2 } from "lucide-react";
+import { TagChip } from "../components/Tag";
+import { ServerTagsDialog, TagManager } from "./Tags";
+import { CloudDownload, Tag as TagIcon, RotateCw, KeyRound, MoreVertical, Pencil, Plus, ServerCog, Trash2 } from "lucide-react";
 import { api, rpc } from "../api";
 import { useServers } from "../servers";
 import { CodeBlock, Dialog, Empty, Loading, Menu, Seg, Spinner, StatusChip, useConfirm, usePoll, useToast, Sorted } from "../components/ui";
@@ -127,6 +129,8 @@ export function AdminServers() {
       action: () => api<{ message: string }>(`/servers/${s.id}/update`, { method: "POST" }).then((r) => { toast(r.message); reload(); }),
     });
 
+  const allTags = useServers().tags;
+  const [tagsFor, setTagsFor] = useState<Server | null>(null);
   const restartAgent = (s: Server) =>
     confirm({
       title: `Restart the agent on ${s.name}?`,
@@ -217,6 +221,7 @@ export function AdminServers() {
           </label>
         </div>
       )}
+      <TagManager servers={servers} />
       <div className="card table-wrap">
         {servers.length === 0 ? (
           <Empty icon={<ServerCog size={26} />} title="No servers yet" />
@@ -242,6 +247,11 @@ export function AdminServers() {
                       <div>
                         <Link to={`/servers/${s.id}`} style={{ fontWeight: 500, color: "var(--text)" }}>{s.name}</Link>
                         <div className="small faint">{s.hello ? `${s.hello.hostname} · ${s.hello.os_name}` : "Not enrolled yet"}{s.is_local ? " · hub host" : ""}</div>
+                        {!!s.tags?.length && (
+                          <div className="row wrap" style={{ gap: 4, marginTop: 4 }}>
+                            {allTags.filter((t) => s.tags?.includes(t.id)).map((t) => <TagChip key={t.id} tag={t} size="sm" />)}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </td>
@@ -275,6 +285,9 @@ export function AdminServers() {
                       </button>
                     )}
                     <Menu trigger={<MoreVertical size={17} />}>
+                      <button onClick={() => setTagsFor(s)}>
+                        <TagIcon size={17} /> Tags…
+                      </button>
                       <button onClick={() => { setRename(s); setNewName(s.name); }}>
                         <Pencil size={17} /> Rename
                       </button>
@@ -339,6 +352,8 @@ export function AdminServers() {
           </div>
         </Dialog>
       )}
+
+      {tagsFor && <ServerTagsDialog server={tagsFor} onClose={() => setTagsFor(null)} />}
 
       {upgrade && info && (
         <Dialog wide title={`Update the agent on ${upgrade.name}`} onClose={() => setUpgrade(null)} footer={<button className="btn filled" onClick={() => setUpgrade(null)}>Done</button>}>

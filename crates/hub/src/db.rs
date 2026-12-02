@@ -206,6 +206,20 @@ const MIGRATIONS: &[&str] = &[
     );
     ALTER TABLE alerts ADD COLUMN last_notified_at INTEGER NULL;
     "#,
+    // v5: tags
+    r#"
+    CREATE TABLE tags (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        color TEXT NOT NULL DEFAULT '#6366f1',
+        icon TEXT NOT NULL DEFAULT 'tag'
+    );
+    CREATE TABLE server_tags (
+        server_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+        PRIMARY KEY (server_id, tag_id)
+    );
+    "#,
 ];
 
 impl Db {

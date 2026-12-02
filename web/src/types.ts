@@ -63,8 +63,17 @@ export interface Hello {
 
 export type Status = "ok" | "warning" | "critical" | "offline" | "pending";
 
+export interface Tag {
+  id: number;
+  name: string;
+  color: string;
+  icon: string;
+  servers: string[];
+}
+
 export interface Server {
   id: string;
+  tags?: number[];
   name: string;
   is_local: boolean;
   maintenance_until?: number | null;

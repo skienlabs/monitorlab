@@ -67,15 +67,35 @@ async fn load_agents(state: &S, only: Option<String>) -> ApiResult<Vec<AgentRow>
         .await?)
 }
 
+/// agent id -> alert rules that are open and acknowledged.
+async fn acked_rules(state: &S) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+    let rows: Vec<(String, String)> = state
+        .db
+        .run(|c| {
+            let mut st = c.prepare("SELECT agent_id, rule FROM alerts WHERE resolved_at IS NULL AND acked_at IS NOT NULL")?;
+            let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(v)
+        })
+        .await
+        .unwrap_or_default();
+    let mut m: std::collections::HashMap<String, std::collections::HashSet<String>> = Default::default();
+    for (a, r) in rows {
+        m.entry(a).or_default().insert(r);
+    }
+    m
+}
+
 /// Health of the latest sample using the configured alert thresholds (instant values).
-fn health(m: &MetricsSample, rules: &crate::alerts::AlertRules) -> (&'static str, Vec<String>) {
-    let issues = crate::alerts::evaluate(m, rules, Some(m.cpu as f64), Some(if m.mem_total > 0 { m.mem_used as f64 * 100.0 / m.mem_total as f64 } else { 0.0 }));
+/// Acknowledged problems no longer count against the server's status or its reasons.
+fn health(m: &MetricsSample, rules: &crate::alerts::AlertRules, acked: &std::collections::HashSet<String>) -> (&'static str, Vec<String>) {
+    let mut issues = crate::alerts::evaluate(m, rules, Some(m.cpu as f64), Some(if m.mem_total > 0 { m.mem_used as f64 * 100.0 / m.mem_total as f64 } else { 0.0 }));
+    issues.retain(|i| !acked.contains(&i.0));
     let crit = issues.iter().any(|i| i.1 == crate::alerts::Severity::Critical);
     let reasons: Vec<String> = issues.into_iter().map(|i| i.2).collect();
     (if crit { "critical" } else if reasons.is_empty() { "ok" } else { "warning" }, reasons)
 }
 
-fn server_json(row: &AgentRow, conn: Option<Arc<AgentConn>>, full: bool, rules: &crate::alerts::AlertRules) -> Value {
+fn server_json(row: &AgentRow, conn: Option<Arc<AgentConn>>, full: bool, rules: &crate::alerts::AlertRules, acked: &std::collections::HashSet<String>) -> Value {
     let online = conn.is_some();
     let hello = conn.as_ref().and_then(|c| c.hello.read().unwrap().clone()).or_else(|| row.hello.clone());
     let latest = conn.as_ref().and_then(|c| c.latest.read().unwrap().clone());
@@ -84,7 +104,7 @@ fn server_json(row: &AgentRow, conn: Option<Arc<AgentConn>>, full: bool, rules: 
     } else if !online {
         ("offline", vec![])
     } else if let Some(m) = &latest {
-        let (s, r) = health(m, rules);
+        let (s, r) = health(m, rules, acked);
         (s, r)
     } else {
         ("ok", vec![])
@@ -127,12 +147,16 @@ pub async fn list_servers(State(state): State<S>, user: AuthUser) -> ApiResult<J
     let rules = state.rules.read().unwrap().clone();
     let overrides = crate::alerts::load_overrides(&state).await;
     let windows = crate::alerts::active_maintenance(&state).await;
+    let tag_map = crate::tags::server_tag_map(&state).await;
+    let acked_map = acked_rules(&state).await;
+    let no_ack = Default::default();
     let list: Vec<Value> = rows
         .iter()
         .filter(|r| user.can_server(&r.id))
         .map(|r| {
-            let mut v = server_json(r, state.reg.get(&r.id), false, overrides.get(&r.id).unwrap_or(&rules));
+            let mut v = server_json(r, state.reg.get(&r.id), false, overrides.get(&r.id).unwrap_or(&rules), acked_map.get(&r.id).unwrap_or(&no_ack));
             decorate(&mut v, &r.id, &windows, overrides.contains_key(&r.id));
+            v["tags"] = json!(tag_map.get(&r.id).cloned().unwrap_or_default());
             v
         })
         .collect();
@@ -144,8 +168,11 @@ pub async fn get_server(State(state): State<S>, user: AuthUser, Path(id): Path<S
     let rules = state.rules.read().unwrap().clone();
     let overrides = crate::alerts::load_overrides(&state).await;
     let windows = crate::alerts::active_maintenance(&state).await;
-    let mut v = server_json(&row, state.reg.get(&id), true, overrides.get(&id).unwrap_or(&rules));
+    let acked_map = acked_rules(&state).await;
+    let no_ack = Default::default();
+    let mut v = server_json(&row, state.reg.get(&id), true, overrides.get(&id).unwrap_or(&rules), acked_map.get(&id).unwrap_or(&no_ack));
     decorate(&mut v, &id, &windows, overrides.contains_key(&id));
+    v["tags"] = json!(crate::tags::server_tag_map(&state).await.get(&id).cloned().unwrap_or_default());
     Ok(Json(v))
 }
 

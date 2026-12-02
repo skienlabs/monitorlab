@@ -638,3 +638,115 @@ tr.selected > td { background: color-mix(in srgb, var(--primary) 8%, transparent
 
 /* uptime table: keep the checks strip a fixed width so every column fits without scrolling */
 .table td:has(> .beats) { width: 212px; }
+
+/* ---------------------------------------------------------------- overview 1.3.1: fleet strip, ring cards, tags */
+.fleet { padding: 16px 22px 14px; margin-bottom: 18px; display: flex; flex-direction: column; gap: 12px; }
+.fleet-nums { display: flex; flex-wrap: wrap; gap: 8px 36px; align-items: baseline; }
+.fleet-nums > div { display: flex; align-items: baseline; gap: 8px; }
+.fleet-nums .big { font-size: 28px; font-weight: 500; line-height: 1; }
+.fleet-nums svg { align-self: center; }
+.fleet-nums .good { color: var(--good-text); }
+.fleet-nums .warn { color: var(--warn-text); }
+.fleet-nums .off { color: var(--text-2); }
+.fleet-nums .dim { color: var(--text-3); }
+.fleet-bar { display: flex; gap: 3px; height: 8px; }
+.fleet-bar i { border-radius: 99px; min-width: 8px; }
+.fleet-bar .g { background: var(--good); }
+.fleet-bar .w { background: var(--warn); }
+.fleet-bar .o { background: var(--text-3); opacity: .55; }
+
+.tag-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.tag-chip {
+  --tag: #6366f1; display: inline-flex; align-items: center; gap: 6px; max-width: 220px; height: 30px; padding: 0 12px 0 10px;
+  border-radius: 999px; font: inherit; font-size: 13px; font-weight: 500; color: var(--text);
+  background: color-mix(in srgb, var(--tag) 14%, transparent); border: 1px solid color-mix(in srgb, var(--tag) 35%, transparent);
+}
+.tag-chip svg { color: var(--tag); flex: none; }
+.tag-chip .n { font-size: 11px; opacity: .75; font-variant-numeric: tabular-nums; }
+.tag-chip.sm { height: 22px; padding: 0 8px 0 7px; font-size: 11.5px; gap: 4px; }
+.tag-chip.click { cursor: pointer; }
+.tag-chip.click:hover { background: color-mix(in srgb, var(--tag) 24%, transparent); }
+.tag-chip.active { background: var(--tag); border-color: var(--tag); color: #fff; }
+.tag-chip.active svg { color: #fff; }
+
+.srv-section { margin-bottom: 26px; }
+.srv-section-h { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; font-weight: 500; font-size: 14px; }
+
+.srv {
+  position: relative; display: flex; flex-direction: column; gap: 12px; padding: 16px 18px 14px 20px; color: inherit; overflow: hidden;
+  background: var(--surface); border: 1px solid var(--outline-soft); border-radius: var(--radius);
+  transition: transform 160ms var(--ease), box-shadow 160ms var(--ease), border-color 160ms;
+}
+.srv::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 5px; background: var(--good); }
+.srv.warning::before { background: var(--warn); }
+.srv.critical::before { background: var(--crit); }
+.srv.offline::before, .srv.pending::before { background: var(--text-3); opacity: .5; }
+.srv.critical { border-color: color-mix(in srgb, var(--crit) 40%, var(--outline-soft)); }
+.srv:hover { transform: translateY(-2px); box-shadow: var(--shadow-2); text-decoration: none; }
+.srv.offline .rings, .srv.offline .srv-name { opacity: .6; }
+.srv-head { display: flex; align-items: center; gap: 12px; }
+.srv-os { position: relative; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--surface-2); color: var(--text-2); flex: none; }
+.pip { position: absolute; right: -3px; bottom: -3px; width: 12px; height: 12px; border-radius: 50%; background: var(--good); border: 2px solid var(--surface); }
+.pip.warning { background: var(--warn); }
+.pip.critical { background: var(--crit); }
+.pip.offline, .pip.pending { background: var(--text-3); }
+.srv-name { font-size: 15.5px; font-weight: 500; }
+.srv-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.srv-idle { min-height: 70px; display: flex; align-items: center; }
+.rings { display: flex; justify-content: space-around; padding: 2px 0; }
+.ring { position: relative; width: 56px; display: flex; flex-direction: column; align-items: center; }
+.ring svg { display: block; }
+.ring .track { fill: none; stroke: var(--surface-3); stroke-width: 5; }
+.ring .arc { fill: none; stroke: var(--good); stroke-width: 5; stroke-linecap: round; transition: stroke-dasharray 500ms var(--ease); }
+.ring.warn .arc { stroke: var(--warn); }
+.ring.crit .arc { stroke: var(--crit); }
+.ring .num { position: absolute; top: 15px; left: 0; right: 0; text-align: center; font-size: 14px; font-weight: 600; }
+.ring .lab { margin-top: 2px; font-size: 11px; color: var(--text-3); letter-spacing: .04em; text-transform: uppercase; }
+.srv-issue { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 10px; font-size: 12.5px; min-width: 0; }
+.srv-issue.warn { background: var(--warn-soft); color: var(--warn-text); }
+.srv-issue.crit { background: var(--crit-soft); color: var(--crit-text); }
+.srv-issue svg { flex: none; }
+.srv-issue b { flex: none; margin-left: auto; font-weight: 600; }
+.srv-foot { display: flex; align-items: center; gap: 14px; margin-top: auto; color: var(--text-2); font-size: 12.5px; }
+.srv-foot .mini { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
+.srv-foot .mini.bad { color: var(--crit-text); }
+
+.bulk-check { width: 18px; height: 18px; accent-color: var(--primary); cursor: pointer; }
+.bulk-bar { position: sticky; top: 8px; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 10px 16px; margin-bottom: 12px; border-radius: 14px; background: var(--primary-soft); border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent); box-shadow: var(--shadow-2); }
+.btn.danger.filled { background: var(--crit); color: #fff; }
+
+/* ---------------------------------------------------------------- phones (1.3.1) */
+@media (max-width: 600px) {
+  .topbar { padding-top: env(safe-area-inset-top); height: calc(64px + env(safe-area-inset-top)); }
+  .nav.open { top: calc(64px + env(safe-area-inset-top)); padding-bottom: env(safe-area-inset-bottom); }
+  .main { padding: 4px 12px calc(40px + env(safe-area-inset-bottom)); }
+  /* 16px inputs stop iOS Safari from zooming in on focus; 44px targets are easier to hit. */
+  .input, .select, textarea.input { font-size: 16px; min-height: 44px; }
+  .btn { height: 44px; }
+  .btn.sm { height: 38px; }
+  .icon-btn { width: 44px; height: 44px; }
+  .icon-btn.sm { width: 40px; height: 40px; }
+  .tabs { margin-left: -12px; margin-right: -12px; padding: 0 12px; position: sticky; top: 0; z-index: 4; background: var(--bg); }
+  .tabs button { padding: 0 14px; height: 46px; flex: none; }
+  /* Tables scroll sideways inside their card, and the first column stays put. */
+  .table th, .table td { padding: 10px 10px; }
+  .table-wrap { -webkit-overflow-scrolling: touch; border-radius: 14px; }
+  .table td:first-child, .table th:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+  .table td.actions { white-space: nowrap; }
+  /* Dialogs become bottom sheets. */
+  .scrim { align-items: flex-end; padding: 0; }
+  .dialog { width: 100% !important; max-width: none !important; max-height: 92dvh; border-radius: 24px 24px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+  .dialog-foot > .btn { flex: 1 1 auto; }
+  /* Overview */
+  .fleet { padding: 14px 16px 12px; }
+  .fleet-nums { gap: 6px 22px; }
+  .fleet-nums .big { font-size: 24px; }
+  .tag-row { flex-wrap: nowrap; overflow-x: auto; margin: 0 -12px 16px; padding: 0 12px 4px; scrollbar-width: none; }
+  .tag-row .tag-chip { flex: none; }
+  .srv { padding: 14px 14px 12px 18px; }
+  .bulk-bar { top: calc(54px + env(safe-area-inset-bottom) * 0); flex-wrap: wrap; border-radius: 12px; }
+  .row.wrap > .search, .toolbar > .search { flex: 1 1 100%; }
+  .toolbar { flex-wrap: wrap; gap: 8px; }
+  .toolbar .seg { max-width: 100%; overflow-x: auto; }
+  .terminal-wrap { height: calc(100dvh - 300px); }
+}

@@ -12,6 +12,7 @@ mod updates;
 mod rbac;
 mod registry;
 mod state;
+mod tags;
 mod tls;
 mod util;
 
@@ -116,6 +117,9 @@ fn router(state: S) -> Router {
         .route("/servers/{id}/usage-history", get(history::history))
         .route("/servers/{id}/usage-top", get(history::top))
         .route("/servers/{id}/update", post(updates::update_now))
+        .route("/servers/{id}/tags", axum::routing::put(tags::set_for_server))
+        .route("/tags", get(tags::list).post(tags::create))
+        .route("/tags/{id}", axum::routing::patch(tags::update).delete(tags::delete))
         .route("/servers/{id}/alert-rules", get(alerts::get_override).put(alerts::put_override).delete(alerts::delete_override))
         .route("/maintenance", get(alerts::list_maintenance).post(alerts::create_maintenance))
         .route("/maintenance/{id}", delete(alerts::delete_maintenance))

@@ -67,7 +67,7 @@ impl Default for AlertRules {
             offline_min: 2,
             containers_unhealthy: true,
             mssql_stopped: true,
-            iis_stopped: true,
+            iis_stopped: false,
             k8s_problems: true,
             failed_services: true,
             postgres_problems: true,
@@ -100,6 +100,17 @@ impl AlertRules {
 }
 
 pub async fn load_rules(state: &S) -> AlertRules {
+    // 1.3.1: stopped IIS sites and pools no longer warn by default (many are stopped on purpose). Switch the
+    // stored setting off once; it can be turned back on in Alert settings.
+    if state.db.get_setting("alert_iis_off_v131").await.ok().flatten().is_none() {
+        if let Some(mut r) = state.db.get_setting("alert_rules").await.ok().flatten().and_then(|s| serde_json::from_str::<AlertRules>(&s).ok()) {
+            r.iis_stopped = false;
+            if let Ok(j) = serde_json::to_string(&r) {
+                let _ = state.db.set_setting("alert_rules", j).await;
+            }
+        }
+        let _ = state.db.set_setting("alert_iis_off_v131", "1".into()).await;
+    }
     state
         .db
         .get_setting("alert_rules")
@@ -185,7 +196,10 @@ pub fn evaluate(m: &MetricsSample, r: &AlertRules, sustained_cpu: Option<f64>, s
     }
     if r.mssql_stopped {
         if let Some(sq) = &m.mssql {
-            for i in &sq.instances {
+            // A stopped instance next to a running one is normally an unused leftover (e.g. the default
+            // MSSQLSERVER beside a named instance), so only alert when nothing is running.
+            let any_running = sq.instances.iter().any(|i| i.state != "stopped");
+            for i in sq.instances.iter().filter(|_| !any_running) {
                 if i.state == "stopped" {
                     out.push((format!("mssql:{}", i.name), Severity::Critical, format!("SQL Server instance {} is stopped", i.name)));
                 }
@@ -1239,6 +1253,10 @@ mod tests {
         let keys: Vec<_> = v.iter().map(|x| x.0.as_str()).collect();
         assert_eq!(keys, vec!["disk:/", "docker:unhealthy", "mssql:MSSQLSERVER"]);
         assert_eq!(v[0].1, Severity::Warning);
+        // A second instance that runs makes the stopped one a leftover, not an incident.
+        m.mssql.as_mut().unwrap().instances.push(MssqlInstanceSummary { name: "PROD".into(), state: "running".into(), ..Default::default() });
+        let keys: Vec<_> = evaluate(&m, &r, None, None).iter().map(|x| x.0.clone()).collect();
+        assert!(!keys.iter().any(|k| k.starts_with("mssql:")));
     }
 
     #[test]

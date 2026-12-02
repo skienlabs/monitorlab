@@ -270,6 +270,10 @@ CPU and memory figures come from metrics-server, which k3s installs by default. 
 - **Portainer-style creation**: pull an image, run a new container (ports, environment, volumes, restart policy, network, command), create volumes and networks, all from the Docker tabs, audited. Not covered: building images, deploying a new stack from a compose editor, registry management, app templates, Swarm.
 - **Failed services**: "Clear failed state" (systemd `reset-failed`) per unit or for all failed units, and a Review link from the warning banner. Failed `.path`, `.socket` and `.timer` units are listed too.
 - **Restart agent**: Servers & agents → ⋮ → Restart agent restarts only the agent process (its service manager starts it again). Not available for the hub's own agent.
+- **Tags**: create coloured tags with an icon (Servers & agents), assign servers, and the overview groups and filters by tag. When you create a user with "Only selected servers", one click adds every server carrying a tag.
+- **Quieter alerts**: acknowledged problems no longer count against a server's status on the overview; stopped IIS sites and pools no longer warn by default (switch it back on in Alert settings); a stopped SQL Server instance is ignored while another instance on the same server is running.
+- **Bulk delete**: select several images or unused volumes and delete them in one go.
+- **Overview redesign** (ring gauges, fleet strip, grouped by tag) and a phone layout (bottom-sheet dialogs, larger touch targets, sticky tabs and first table column).
 - **Install as an app**: the console is a progressive web app. Use the install button in the header (Chrome/Edge) or Add to Home Screen / Add to Dock (Safari).
 - **Sorting**: click any column header on list screens to sort ascending, descending, or back to the default.
 
@@ -292,7 +296,7 @@ pip install playwright && python -m playwright install chromium
 python3 tests/ui_walk.py --hub https://127.0.0.1:8443 --email admin@… --password '…' --out shots/
 ```
 
-The e2e suite has 196 checks (222 with `--k8s-mock-dir`). It covers authentication hardening (CSRF, origin checks, throttling, cookie flags), every Docker operation including terminal and log streams, rename and recreate (settings, networks and volumes kept), profiles, photos and sessions, the RBAC matrix, server scoping, last-admin protection, enrollment with pinning and token reuse, server revocation, alert channels with real webhook delivery, and audit coverage. It cleans up everything it creates.
+The e2e suite has 208 checks (234 with `--k8s-mock-dir`). It covers authentication hardening (CSRF, origin checks, throttling, cookie flags), every Docker operation including terminal and log streams, rename and recreate (settings, networks and volumes kept), profiles, photos and sessions, the RBAC matrix, server scoping, last-admin protection, enrollment with pinning and token reuse, server revocation, alert channels with real webhook delivery, and audit coverage. It cleans up everything it creates.
 
 ## Development
 

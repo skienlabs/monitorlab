@@ -3,6 +3,7 @@ import { Ban, CircleCheck, KeyRound, MoreVertical, Pencil, Plus, Trash2, Users, 
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { useServers } from "../servers";
+import { TagChip } from "../components/Tag";
 import { Avatar, CopyButton, Dialog, Empty, Loading, Menu, SearchBox, Spinner, useConfirm, usePoll, useToast, Sorted } from "../components/ui";
 import { ago } from "../format";
 
@@ -56,7 +57,7 @@ function PasswordField({ value, onChange, label = "Password" }: { value: string;
 
 function UserDialog({ user, roles, onClose, onSaved }: { user: User | null; roles: Role[]; onClose: () => void; onSaved: () => void }) {
   const { me } = useAuth();
-  const { servers } = useServers();
+  const { servers, tags } = useServers();
   const toast = useToast();
   const [email, setEmail] = useState(user?.email ?? "");
   const [name, setName] = useState(user?.name ?? "");
@@ -142,6 +143,14 @@ function UserDialog({ user, roles, onClose, onSaved }: { user: User | null; role
             <input type="radio" checked={!allServers} disabled={self} onChange={() => setAllServers(false)} /> Only selected servers
           </label>
         </div>
+        {!allServers && tags.length > 0 && (
+          <div className="row wrap" style={{ gap: 8 }}>
+            <span className="small muted">Add all servers tagged:</span>
+            {tags.map((t) => (
+              <TagChip key={t.id} tag={t} size="sm" count={t.servers.length} onClick={() => setScope((v) => Array.from(new Set([...v, ...t.servers])))} />
+            ))}
+          </div>
+        )}
         {!allServers && (
           <div className="card" style={{ padding: "10px 14px", maxHeight: 220, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
             {(servers ?? []).map((s) => (
