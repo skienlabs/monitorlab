@@ -786,3 +786,29 @@ tr.selected > td { background: color-mix(in srgb, var(--primary) 8%, transparent
 .grid.grid-2 { align-items: start; }
 .srv-foot .mini { min-width: 0; }
 .srv-foot { min-height: 20px; }
+
+/* Server page headline cards */
+.kpi2 { gap: 10px; }
+.kpi-body { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.kpi-side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.kpi2 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.kchip { font-size: 12px; color: var(--text-3); padding: 3px 9px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); white-space: nowrap; }
+.kchip b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.bigring { position: relative; width: 92px; height: 92px; flex: none; display: grid; place-items: center; }
+.bigring svg { position: absolute; inset: 0; }
+.bigring .track { fill: none; stroke: color-mix(in srgb, var(--accent) 16%, var(--surface-3)); stroke-width: 7; }
+.bigring .arc { fill: none; stroke: var(--accent); stroke-width: 7; stroke-linecap: round; transition: stroke-dasharray 500ms var(--ease); }
+.bigring.warn .arc { stroke: var(--warn); }
+.bigring.crit .arc { stroke: var(--crit); }
+.bigring .num { font-size: 22px; font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.bigring .num small { font-size: 12px; color: var(--text-3); margin-left: 1px; }
+.net-rows { display: flex; flex-direction: column; gap: 8px; }
+.net-row { display: flex; align-items: baseline; gap: 10px; padding: 8px 12px; border-radius: 12px; }
+.net-row .value { font-size: 20px; flex: 1; }
+.net-row .arrow { font-weight: 700; width: 14px; }
+.net-row.down { background: color-mix(in srgb, var(--good) 11%, transparent); }
+.net-row.down .arrow { color: var(--good); }
+.net-row.up { background: color-mix(in srgb, var(--accent) 13%, transparent); }
+.net-row.up .arrow { color: var(--accent); }
+.kpi2 .value.big { font-size: 34px; }
+@media (max-width: 720px) { .bigring, .bigring svg { width: 76px; height: 76px; } .bigring .num { font-size: 18px; } .kpi2 .value.big { font-size: 28px; } }

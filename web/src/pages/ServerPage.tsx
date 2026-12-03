@@ -1,12 +1,12 @@
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { ChevronDown, CalendarClock, BellRing, Wrench, Box, Boxes, ChevronRight, Cog, Layers3, ScrollText, Database, Globe, HardDrive, Layers, Network, RefreshCw, Sparkles, Activity, Cpu, SquareTerminal } from "lucide-react";
+import { ChevronDown, CalendarClock, BellRing, Wrench, ChevronRight, Cog, Layers3, ScrollText, Database, Globe, HardDrive, Layers, Network, RefreshCw, Sparkles, Activity, Cpu, SquareTerminal } from "lucide-react";
 import { api, openStream, rpc } from "../api";
 import { useAuth } from "../auth";
 import type { Metrics, Server } from "../types";
 import { ErrorBanner, Loading, Meter, Seg, Spinner, StatusChip, useLocalStorage, usePoll, Sorted } from "../components/ui";
 import { TimeChart } from "../components/Chart";
-import { OsIcon } from "../components/OsIcon";
+import { OsIcon, BrandIcon } from "../components/OsIcon";
 import { bytes, dateTime, duration, pct, rate, ratio } from "../format";
 import { ContainersTab, ImagesTab, NetworksTab, CleanupTab, VolumesTab } from "./DockerTabs";
 import { MssqlTab } from "./MssqlTab";
@@ -98,6 +98,23 @@ const LIVE_KEYS: Record<string, (m: Metrics) => number | null> = {
   disk_write: (m) => m.disk_write_bps,
 };
 
+/** Large gauge for the headline cards; colour follows the thresholds. */
+function BigRing({ value, warn, crit }: { value: number; warn: number; crit: number }) {
+  const v = Math.max(0, Math.min(100, value));
+  const r = 34;
+  const c = 2 * Math.PI * r;
+  const tone = v >= crit ? "crit" : v >= warn ? "warn" : "ok";
+  return (
+    <div className={`bigring ${tone}`}>
+      <svg viewBox="0 0 80 80" width="92" height="92" aria-hidden>
+        <circle cx="40" cy="40" r={r} className="track" />
+        <circle cx="40" cy="40" r={r} className="arc" strokeDasharray={`${(v / 100) * c} ${c}`} transform="rotate(-90 40 40)" />
+      </svg>
+      <span className="num">{v < 10 ? v.toFixed(1) : Math.round(v)}<small>%</small></span>
+    </div>
+  );
+}
+
 function OverviewTab({ s }: { s: Server }) {
   const [range, setRange] = useLocalStorage<Range>("monitorlab.range", "1h");
   const long = range === "7d" || range === "30d";
@@ -131,46 +148,51 @@ function OverviewTab({ s }: { s: Server }) {
 
   return (
     <div className="col" style={{ gap: 16 }}>
-      <div className="grid grid-4">
-        <div className="card kpi" data-accent="cpu">
-          <div className="label">
-            <Cpu size={16} /> CPU
-          </div>
-          <div className="value">{pct(m?.cpu)}</div>
-          <Meter value={m?.cpu ?? 0} warn={85} crit={95} />
-          <div className="foot">
-            {h?.cpu_cores} logical cores{m?.load ? ` · load ${m.load.map((l) => l.toFixed(2)).join(" ")}` : ""}
+      <div className="grid grid-4 kpi-grid">
+        <div className="card kpi kpi2" data-accent="cpu">
+          <div className="label"><Cpu size={16} /> CPU</div>
+          <div className="kpi-body">
+            <BigRing value={m?.cpu ?? 0} warn={85} crit={95} />
+            <div className="kpi-side">
+              <div className="value">{h?.cpu_cores ?? "—"}<small> cores</small></div>
+              {m?.load ? (
+                <div className="chips">
+                  {["1m", "5m", "15m"].map((l, i) => (
+                    <span key={l} className="kchip" title={`Load average ${l}`}><b>{m.load![i]?.toFixed(2)}</b> {l}</span>
+                  ))}
+                </div>
+              ) : <div className="foot">Load average n/a on this OS</div>}
+            </div>
           </div>
         </div>
-        <div className="card kpi" data-accent="mem">
-          <div className="label">
-            <Layers size={16} /> Memory
+        <div className="card kpi kpi2" data-accent="mem">
+          <div className="label"><Layers size={16} /> Memory</div>
+          <div className="kpi-body">
+            <BigRing value={m ? ratio(m.mem_used, m.mem_total) : 0} warn={90} crit={95} />
+            <div className="kpi-side">
+              <div className="value">{m ? bytes(m.mem_used) : "—"}</div>
+              <div className="foot">of {m ? bytes(m.mem_total) : "—"}</div>
+              <div className="chips">
+                <span className="kchip">{m && m.swap_total > 0 ? <>swap <b>{bytes(m.swap_used)}</b> / {bytes(m.swap_total)}</> : "no swap"}</span>
+              </div>
+            </div>
           </div>
-          <div className="value">
-            {m ? bytes(m.mem_used) : "—"}
-            <small> / {m ? bytes(m.mem_total) : "—"}</small>
-          </div>
-          <Meter value={m ? ratio(m.mem_used, m.mem_total) : 0} warn={90} crit={95} />
-          <div className="foot">{m && m.swap_total > 0 ? `Swap ${bytes(m.swap_used)} of ${bytes(m.swap_total)}` : "No swap"}</div>
         </div>
-        <div className="card kpi" data-accent="net">
-          <div className="label">
-            <Network size={16} /> Network
-          </div>
-          <div className="value" style={{ fontSize: 22 }}>
-            ↓ {rate(m?.net_rx_bps)}
-          </div>
-          <div className="value" style={{ fontSize: 22 }}>
-            ↑ {rate(m?.net_tx_bps)}
+        <div className="card kpi kpi2" data-accent="net">
+          <div className="label"><Network size={16} /> Network</div>
+          <div className="net-rows">
+            <div className="net-row down"><span className="arrow">↓</span><span className="value">{rate(m?.net_rx_bps)}</span><span className="foot">in</span></div>
+            <div className="net-row up"><span className="arrow">↑</span><span className="value">{rate(m?.net_tx_bps)}</span><span className="foot">out</span></div>
           </div>
           <div className="foot">Physical interfaces only</div>
         </div>
-        <div className="card kpi" data-accent="up">
-          <div className="label">
-            <Activity size={16} /> Uptime
+        <div className="card kpi kpi2" data-accent="up">
+          <div className="label"><Activity size={16} /> Uptime</div>
+          <div className="value big">{duration(m?.uptime)}</div>
+          <div className="chips">
+            {m && <span className="kchip"><b>{m.process_count}</b> processes</span>}
+            <span className="kchip">since <b>{h ? dateTime(h.boot_time * 1000) : "—"}</b></span>
           </div>
-          <div className="value">{duration(m?.uptime)}</div>
-          <div className="foot">{m ? `${m.process_count} processes · ` : ""}since {h ? dateTime(h.boot_time * 1000) : "—"}</div>
         </div>
       </div>
 
@@ -388,20 +410,20 @@ export function ServerPage() {
     const caps = s?.hello?.capabilities;
     const t: { key: string; label: string; icon: ReactNode; show: boolean }[] = [
       { key: "overview", label: "Overview", icon: <Activity size={17} />, show: true },
-      { key: "containers", label: "Containers", icon: <Box size={17} />, show: !!caps?.docker && can("docker.view") },
+      { key: "containers", label: "Containers", icon: <BrandIcon brand="docker" size={17} />, show: !!caps?.docker && can("docker.view") },
       { key: "images", label: "Images", icon: <Layers size={17} />, show: !!caps?.docker && can("docker.view") },
       { key: "volumes", label: "Volumes", icon: <HardDrive size={17} />, show: !!caps?.docker && can("docker.view") },
       { key: "networks", label: "Networks", icon: <Network size={17} />, show: !!caps?.docker && can("docker.view") },
       { key: "stacks", label: "Stacks", icon: <Layers3 size={17} />, show: !!caps?.docker && can("docker.view") },
       { key: "cleanup", label: "Storage & cleanup", icon: <Sparkles size={17} />, show: !!caps?.docker && can("docker.view") },
-      { key: "k8s", label: "Kubernetes", icon: <Boxes size={17} />, show: !!caps?.kubernetes && can("k8s.view") },
+      { key: "k8s", label: "Kubernetes", icon: <BrandIcon brand="kubernetes" size={17} />, show: !!caps?.kubernetes && can("k8s.view") },
       { key: "services", label: "Services", icon: <Cog size={17} />, show: !!caps?.services && can("services.view") },
       { key: "schedule", label: "Scheduled", icon: <CalendarClock size={17} />, show: !!caps?.schedule && can("services.view") },
       { key: "syslogs", label: s?.hello?.os === "windows" ? "Event Log" : "System logs", icon: <ScrollText size={17} />, show: !!caps?.system_logs && can("logs.view") },
       { key: "alerts", label: "Alerts", icon: <BellRing size={17} />, show: true },
       { key: "shell", label: s?.hello?.os === "windows" ? "PowerShell" : "Shell", icon: <SquareTerminal size={17} />, show: !!caps?.host_shell && can("shell.host") },
       { key: "postgres", label: "PostgreSQL", icon: <Database size={17} />, show: !!caps?.postgres && can("postgres.view") },
-      { key: "mssql", label: "SQL Server", icon: <Database size={17} />, show: !!caps?.mssql && can("mssql.view") },
+      { key: "mssql", label: "SQL Server", icon: <BrandIcon brand="sqlserver" size={17} />, show: !!caps?.mssql && can("mssql.view") },
       { key: "iis", label: "IIS", icon: <Globe size={17} />, show: !!caps?.iis && can("iis.view") },
     ];
     return t.filter((x) => x.show);

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Server } from "lucide-react";
 
-/** Simple generic marks (not vendor logos): a penguin-free Linux terminal glyph and a four-pane window. */
+/** OS logo from /os/*.svg, falling back to a generic glyph. */
 export function OsIcon({ os, size = 20, name }: { os?: string | null; size?: number; name?: string }) {
   const [broken, setBroken] = useState(false);
   // Drop your own logo files into web/public/os/ (windows.svg, ubuntu.svg, linux.svg, macos.svg) and they are used automatically.
@@ -36,4 +36,10 @@ function Glyph({ os, size }: { os?: string | null; size: number }) {
       </svg>
     );
   return <Server size={size} />;
+}
+
+/** Product logos shipped in /brand (SQL Server, Docker, Kubernetes, Azure SQL). */
+export function BrandIcon({ brand, size = 16 }: { brand: "sqlserver" | "docker" | "kubernetes" | "azure-sql"; size?: number }) {
+  const file = brand === "docker" ? "docker.svg" : brand === "kubernetes" ? "kubernetes.svg" : brand === "azure-sql" ? "azure-sql.svg" : "sqlserver.svg";
+  return <img src={`/brand/${file}`} width={size} height={size} alt="" aria-hidden style={{ objectFit: "contain", flex: "none" }} />;
 }

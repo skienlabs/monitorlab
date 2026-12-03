@@ -1,3 +1,4 @@
+import { BrandIcon } from "../components/OsIcon";
 import { useState } from "react";
 import { Database } from "lucide-react";
 import { rpc } from "../api";
@@ -58,7 +59,7 @@ export function MssqlTab({ s }: { s: Server }) {
         {data.instances.map((i) => (
           <div key={i.name} className="card card-pad col" style={{ gap: 12 }}>
             <div className="row">
-              <Database size={20} />
+              <BrandIcon brand="sqlserver" size={22} />
               <h3 className="grow">{i.name === "MSSQLSERVER" ? "Default instance" : i.name}</h3>
               <StateChip state={i.state} />
             </div>

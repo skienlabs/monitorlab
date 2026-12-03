@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Box, Boxes, CircleCheck, CloudOff, Database, Globe, Plus, ServerCog, ServerOff, TriangleAlert } from "lucide-react";
+import { Box, CircleCheck, CloudOff, Globe, Plus, ServerCog, ServerOff, TriangleAlert } from "lucide-react";
 import { useServers } from "../servers";
 import { Layers } from "lucide-react";
 import { useAuth } from "../auth";
 import { ErrorBanner, Loading, SearchBox, Seg, StatusChip } from "../components/ui";
-import { OsIcon } from "../components/OsIcon";
+import { OsIcon, BrandIcon } from "../components/OsIcon";
 import { ago, duration, pct, ratio } from "../format";
 import type { Server, Tag } from "../types";
 import { TagChip } from "../components/Tag";
@@ -126,12 +126,12 @@ function ServerCard({ s, tags }: { s: Server; tags: Tag[] }) {
           <span className="mini" title="Containers running / total"><Box size={13} /> {m?.docker ? `${m.docker.running}/${m.docker.total}` : ""}</span>
         )}
         {caps?.kubernetes && (
-          <span className={`mini ${k8sBad ? "bad" : ""}`} title="Kubernetes pods running / total"><Boxes size={13} /> {m?.k8s ? `${m.k8s.pods_running}/${m.k8s.pods}` : ""}</span>
+          <span className={`mini ${k8sBad ? "bad" : ""}`} title="Kubernetes pods running / total"><BrandIcon brand="kubernetes" size={13} /> {m?.k8s ? `${m.k8s.pods_running}/${m.k8s.pods}` : ""}</span>
         )}
         {caps?.iis && (
           <span className="mini" title="IIS sites started / total"><Globe size={13} /> {m?.iis ? `${m.iis.sites_started}/${m.iis.sites_total}` : ""}</span>
         )}
-        {caps?.mssql && <span className="mini" title="SQL Server"><Database size={13} /> SQL</span>}
+        {caps?.mssql && <span className="mini" title="SQL Server"><BrandIcon brand="sqlserver" size={13} /> SQL</span>}
         <span className="spacer" />
         {s.online && m && <span className="tnum small muted">up {duration(m.uptime)}</span>}
       </div>
