@@ -439,9 +439,10 @@ fn validate(b: &MonitorBody) -> ApiResult<()> {
 
 pub async fn list(State(state): State<S>, user: AuthUser) -> ApiResult<Json<Value>> {
     user.require(rbac::SERVERS_VIEW)?;
+    let visible = user.monitor_scope.clone();
     let rows = state
         .db
-        .run(|c| {
+        .run(move |c| {
             let now = now_ms();
             let mut tag_ids: std::collections::HashMap<i64, Vec<i64>> = Default::default();
             {
@@ -459,6 +460,9 @@ pub async fn list(State(state): State<S>, user: AuthUser) -> ApiResult<Json<Valu
             let mut rows = st.query([])?;
             while let Some(r) = rows.next()? {
                 let id: i64 = r.get(0)?;
+                if visible.as_ref().is_some_and(|v| !v.contains(&id)) {
+                    continue;
+                }
                 let up = |since: i64| -> rusqlite::Result<(Option<f64>, Option<f64>)> {
                     c.query_row(
                         "SELECT AVG(ok) * 100.0, AVG(CASE WHEN ok THEN ms END) FROM monitor_results WHERE monitor_id = ?1 AND ts >= ?2",
@@ -507,6 +511,9 @@ pub struct ResultsQuery {
 
 pub async fn results(State(state): State<S>, user: AuthUser, Path(id): Path<i64>, Query(q): Query<ResultsQuery>) -> ApiResult<Json<Value>> {
     user.require(rbac::SERVERS_VIEW)?;
+    if !user.can_monitor(id) {
+        return Err(ApiError::not_found("Monitor not found"));
+    }
     let (lookback, bucket) = match q.range.as_deref().unwrap_or("24h") {
         "1h" => (3_600_000, 0),
         "24h" => (86_400_000, 5 * 60_000),
@@ -590,6 +597,9 @@ pub async fn create(State(state): State<S>, user: AuthUser, Json(b): Json<Monito
 }
 
 pub async fn update(State(state): State<S>, user: AuthUser, Path(id): Path<i64>, Json(b): Json<MonitorBody>) -> ApiResult<Json<Value>> {
+    if !user.can_monitor(id) {
+        return Err(ApiError::not_found("Monitor not found"));
+    }
     user.require(rbac::ALERTS_MANAGE)?;
     validate(&b)?;
     let name = b.name.trim().to_string();
@@ -616,6 +626,9 @@ pub async fn update(State(state): State<S>, user: AuthUser, Path(id): Path<i64>,
 }
 
 pub async fn delete(State(state): State<S>, user: AuthUser, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
+    if !user.can_monitor(id) {
+        return Err(ApiError::not_found("Monitor not found"));
+    }
     user.require(rbac::ALERTS_MANAGE)?;
     let name: Option<String> = state
         .db
@@ -636,6 +649,9 @@ pub async fn delete(State(state): State<S>, user: AuthUser, Path(id): Path<i64>)
 /// Run a check now (also used to try a monitor before saving it).
 pub async fn check_now(State(state): State<S>, user: AuthUser, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
     user.require(rbac::ALERTS_MANAGE)?;
+    if !user.can_monitor(id) {
+        return Err(ApiError::not_found("Monitor not found"));
+    }
     let m: Option<Monitor> = state.db.run(move |c| Ok(c.query_row(&format!("{SELECT} WHERE id = ?1"), [id], row).optional()?)).await?;
     let mut m = m.ok_or_else(|| ApiError::not_found("Monitor not found"))?;
     m.cert_expires = None; // re-read the certificate

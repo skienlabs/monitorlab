@@ -812,3 +812,17 @@ tr.selected > td { background: color-mix(in srgb, var(--primary) 8%, transparent
 .net-row.up .arrow { color: var(--accent); }
 .kpi2 .value.big { font-size: 34px; }
 @media (max-width: 720px) { .bigring, .bigring svg { width: 76px; height: 76px; } .bigring .num { font-size: 18px; } .kpi2 .value.big { font-size: 28px; } }
+.chart-tip .r b .d { color: var(--text-2); font-weight: 400; margin-right: 6px; }
+.stretch-row { align-items: stretch !important; }
+.disks-body { gap: 12px; flex: 1; justify-content: space-evenly; }
+.disk-tile { gap: 8px; padding: 14px 16px; border-radius: 14px; background: color-mix(in srgb, var(--accent-cpu) 7%, var(--surface-2)); border: 1px solid var(--outline-soft); flex: 1; justify-content: center; }
+.disk-tile.warn { background: color-mix(in srgb, var(--warn) 10%, var(--surface-2)); }
+.disk-tile.crit { background: color-mix(in srgb, var(--crit) 12%, var(--surface-2)); border-color: color-mix(in srgb, var(--crit) 40%, transparent); }
+.disks-card { display: flex; flex-direction: column; }
+.card.glow-crit { animation: crit-glow 2.4s ease-in-out infinite; border-color: var(--crit); }
+/* Overview toolbar: search, filter and group button share one height and centre line */
+.filter-bar { align-items: center; }
+.filter-bar .search, .filter-bar .seg, .filter-bar .btn { height: 38px; align-self: center; }
+.filter-bar .seg button { height: 100%; }
+.filter-bar .btn { padding: 0 16px; }
+.tag-row { margin-top: 2px; margin-bottom: 18px; }

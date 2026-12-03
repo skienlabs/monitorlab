@@ -16,6 +16,7 @@ interface User {
   avatar?: string | null;
   title?: string;
   server_scope: string[] | null;
+  tag_scope?: number[];
   disabled: boolean;
   must_change_password: boolean;
   created_at: number;
@@ -66,6 +67,7 @@ function UserDialog({ user, roles, onClose, onSaved }: { user: User | null; role
   const [mustChange, setMustChange] = useState(true);
   const [allServers, setAllServers] = useState(user ? user.server_scope === null : true);
   const [scope, setScope] = useState<string[]>(user?.server_scope ?? []);
+  const [tagScope, setTagScope] = useState<number[]>(user?.tag_scope ?? []);
   const [busy, setBusy] = useState(false);
   const self = user?.id === me?.id;
   const role = roles.find((r) => r.id === roleId);
@@ -75,10 +77,10 @@ function UserDialog({ user, roles, onClose, onSaved }: { user: User | null; role
     try {
       const server_scope = allServers ? null : scope;
       if (user) {
-        await api(`/users/${user.id}`, { method: "PATCH", body: { name, role_id: roleId, server_scope } });
+        await api(`/users/${user.id}`, { method: "PATCH", body: { name, role_id: roleId, server_scope, tag_scope: allServers ? [] : tagScope } });
         toast("User updated");
       } else {
-        await api("/users", { method: "POST", body: { email, name, password, role_id: roleId, server_scope, must_change_password: mustChange } });
+        await api("/users", { method: "POST", body: { email, name, password, role_id: roleId, server_scope, tag_scope: allServers ? [] : tagScope, must_change_password: mustChange } });
         toast(`User ${email} created`);
       }
       onSaved();
@@ -98,7 +100,7 @@ function UserDialog({ user, roles, onClose, onSaved }: { user: User | null; role
       footer={
         <>
           <button className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn filled" disabled={busy || (!user && (!email || password.length < 10)) || (!allServers && scope.length === 0)} onClick={save}>
+          <button className="btn filled" disabled={busy || (!user && (!email || password.length < 10)) || (!allServers && scope.length === 0 && tagScope.length === 0)} onClick={save}>
             {busy && <Spinner />} {user ? "Save" : "Create user"}
           </button>
         </>
@@ -144,14 +146,25 @@ function UserDialog({ user, roles, onClose, onSaved }: { user: User | null; role
           </label>
         </div>
         {!allServers && tags.length > 0 && (
-          <div className="row wrap" style={{ gap: 8 }}>
-            <span className="small muted">Add all servers tagged:</span>
-            {tags.map((t) => (
-              <TagChip key={t.id} tag={t} size="sm" count={t.servers.length} onClick={() => setScope((v) => Array.from(new Set([...v, ...t.servers])))} />
-            ))}
+          <div className="col" style={{ gap: 6 }}>
+            <span className="small muted">Give access by tag. They see every server and uptime monitor with the tag, including ones tagged later:</span>
+            <div className="row wrap" style={{ gap: 8 }}>
+              {tags.map((t) => (
+                <TagChip
+                  key={t.id}
+                  tag={t}
+                  size="sm"
+                  count={t.servers.length + (t.monitors?.length ?? 0)}
+                  active={tagScope.includes(t.id)}
+                  onClick={() => setTagScope((v) => (v.includes(t.id) ? v.filter((x) => x !== t.id) : [...v, t.id]))}
+                />
+              ))}
+            </div>
           </div>
         )}
         {!allServers && (
+          <>
+          <div className="small muted">Or pick individual servers:</div>
           <div className="card" style={{ padding: "10px 14px", maxHeight: 220, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
             {(servers ?? []).map((s) => (
               <label key={s.id} className="check">
@@ -160,6 +173,7 @@ function UserDialog({ user, roles, onClose, onSaved }: { user: User | null; role
               </label>
             ))}
           </div>
+          </>
         )}
       </div>
     </Dialog>
@@ -172,7 +186,7 @@ export function AdminUsers() {
   const confirm = useConfirm();
   const { data: users, reload } = usePoll(() => api<User[]>("/users"), []);
   const { data: roles } = usePoll(() => api<Role[]>("/roles"), []);
-  const { servers } = useServers();
+  const { servers, tags } = useServers();
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState<User | null | "new">(null);
   const [resetFor, setResetFor] = useState<User | null>(null);
@@ -195,7 +209,9 @@ export function AdminUsers() {
   const scopeLabel = (u: User) => {
     if (u.server_scope === null) return "All servers";
     const names = u.server_scope.map((id) => servers?.find((s) => s.id === id)?.name).filter(Boolean);
-    return names.length <= 2 ? names.join(", ") || "None" : `${names.length} servers`;
+    const tg = (u.tag_scope ?? []).map((id) => tags.find((x) => x.id === id)?.name).filter(Boolean) as string[];
+    const parts = [...tg.map((n) => `#${n}`), ...(names.length <= 2 ? names : [`${names.length} servers`])];
+    return parts.join(", ") || "None";
   };
 
   return (

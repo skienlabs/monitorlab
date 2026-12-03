@@ -7,6 +7,7 @@ import type { Metrics, Server } from "../types";
 import { ErrorBanner, Loading, Meter, Seg, Spinner, StatusChip, useLocalStorage, usePoll, Sorted } from "../components/ui";
 import { TimeChart } from "../components/Chart";
 import { OsIcon, BrandIcon } from "../components/OsIcon";
+import { BigRing } from "../components/BigRing";
 import { bytes, dateTime, duration, pct, rate, ratio } from "../format";
 import { ContainersTab, ImagesTab, NetworksTab, CleanupTab, VolumesTab } from "./DockerTabs";
 import { MssqlTab } from "./MssqlTab";
@@ -97,23 +98,6 @@ const LIVE_KEYS: Record<string, (m: Metrics) => number | null> = {
   disk_read: (m) => m.disk_read_bps,
   disk_write: (m) => m.disk_write_bps,
 };
-
-/** Large gauge for the headline cards; colour follows the thresholds. */
-function BigRing({ value, warn, crit }: { value: number; warn: number; crit: number }) {
-  const v = Math.max(0, Math.min(100, value));
-  const r = 34;
-  const c = 2 * Math.PI * r;
-  const tone = v >= crit ? "crit" : v >= warn ? "warn" : "ok";
-  return (
-    <div className={`bigring ${tone}`}>
-      <svg viewBox="0 0 80 80" width="92" height="92" aria-hidden>
-        <circle cx="40" cy="40" r={r} className="track" />
-        <circle cx="40" cy="40" r={r} className="arc" strokeDasharray={`${(v / 100) * c} ${c}`} transform="rotate(-90 40 40)" />
-      </svg>
-      <span className="num">{v < 10 ? v.toFixed(1) : Math.round(v)}<small>%</small></span>
-    </div>
-  );
-}
 
 function OverviewTab({ s }: { s: Server }) {
   const [range, setRange] = useLocalStorage<Range>("monitorlab.range", "1h");
@@ -206,7 +190,7 @@ function OverviewTab({ s }: { s: Server }) {
           <TimeChart ts={ts} series={[{ label: "CPU", values: col("cpu"), color: "--accent-cpu" }]} fmt={pctFmt} yMax={100} />
         </ChartCard>
         <ChartCard title="Memory usage" accent="mem" now={m ? pct(ratio(m.mem_used, m.mem_total)) : "—"}>
-          <TimeChart ts={ts} series={[{ label: "Memory", values: col("mem_pct"), color: "--accent-mem" }]} fmt={pctFmt} yMax={100} />
+          <TimeChart ts={ts} series={[{ label: "Memory", values: col("mem_pct"), color: "--accent-mem", detail: col("mem_used").map((v) => (v == null ? null : bytes(v))) }]} fmt={pctFmt} yMax={100} />
         </ChartCard>
         {hasMssql && (
           <>
@@ -252,18 +236,18 @@ function OverviewTab({ s }: { s: Server }) {
         )}
       </div>
 
-      <div className="grid grid-2">
-        <div className="card">
+      <div className="grid grid-2 stretch-row">
+        <div className="card disks-card">
           <div className="card-head">
             <HardDrive size={18} />
             <h3>Disks</h3>
           </div>
-          <div className="card-body col" style={{ gap: 14 }}>
+          <div className="card-body col disks-body">
             {(m?.disks ?? []).length === 0 && <div className="muted small">No disk data yet.</div>}
             {m?.disks.map((d) => {
               const p = ratio(d.used, d.total);
               return (
-                <div key={d.device + d.mount} className="col" style={{ gap: 6 }}>
+                <div key={d.device + d.mount} className={`disk-tile col ${p >= 95 ? "crit" : p >= 85 ? "warn" : ""}`}>
                   <div className="row small">
                     <b className="mono" style={{ fontSize: 13 }}>{d.mount}</b>
                     <span className="faint ellipsis grow" title={`${d.device} · ${d.fs}`}>
@@ -275,6 +259,7 @@ function OverviewTab({ s }: { s: Server }) {
                     <b className="tnum" style={{ width: 44, textAlign: "right" }}>{pct(p)}</b>
                   </div>
                   <Meter value={p} warn={85} crit={95} lg />
+                  <div className="row small faint"><span>{bytes(Math.max(0, d.total - d.used))} free</span><span className="grow" /><span>{d.total ? pct(100 - p) : "—"} available</span></div>
                 </div>
               );
             })}

@@ -228,6 +228,10 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (monitor_id, tag_id)
     );
     "#,
+    // v7: users can be given access by tag (servers and uptime monitors carrying the tag)
+    r#"
+    ALTER TABLE users ADD COLUMN tag_scope TEXT NULL;
+    "#,
 ];
 
 impl Db {

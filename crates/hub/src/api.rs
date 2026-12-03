@@ -578,7 +578,7 @@ pub async fn list_users(State(state): State<S>, user: AuthUser) -> ApiResult<Jso
         .run(|c| {
             let mut stmt = c.prepare(
                 "SELECT u.id, u.email, u.name, u.role_id, r.name, u.server_scope, u.disabled, u.must_change_password, u.created_at, u.last_login_at, \
-                 (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?1), u.avatar_version, u.title \
+                 (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?1), u.avatar_version, u.title, u.tag_scope \
                  FROM users u JOIN roles r ON r.id = u.role_id ORDER BY u.email",
             )?;
             let rows = stmt
@@ -598,6 +598,7 @@ pub async fn list_users(State(state): State<S>, user: AuthUser) -> ApiResult<Jso
                         "sessions": r.get::<_, i64>(10)?,
                         "avatar": crate::auth::avatar_url(r.get::<_, i64>(0)?, r.get::<_, i64>(11)?),
                         "title": r.get::<_, String>(12)?,
+                        "tag_scope": r.get::<_, Option<String>>(13)?.and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or_else(|| json!([])),
                     }))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -640,6 +641,8 @@ pub struct CreateUser {
     role_id: i64,
     #[serde(default)]
     server_scope: Value,
+    #[serde(default)]
+    tag_scope: Vec<i64>,
     #[serde(default = "d_true")]
     must_change_password: bool,
 }
@@ -652,6 +655,7 @@ pub async fn create_user(State(state): State<S>, user: AuthUser, Json(b): Json<C
     let email = validate_email(&b.email)?;
     validate_password(&b.password, &email)?;
     let scope = scope_to_db(&b.server_scope)?;
+    let tag_json = serde_json::to_string(&b.tag_scope).unwrap_or_else(|_| "[]".into());
     let pw = b.password.clone();
     let hash = tokio::task::spawn_blocking(move || hash_password(&pw)).await.map_err(|e| anyhow::anyhow!("{e}"))??;
     let name: String = b.name.trim().chars().take(100).collect();
@@ -667,8 +671,8 @@ pub async fn create_user(State(state): State<S>, user: AuthUser, Json(b): Json<C
                 return Ok(Err("A user with this email already exists"));
             }
             c.execute(
-                "INSERT INTO users (email, name, password_hash, role_id, server_scope, must_change_password, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-                params![e2, name, hash, role_id, scope, must, now_ms()],
+                "INSERT INTO users (email, name, password_hash, role_id, server_scope, tag_scope, must_change_password, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![e2, name, hash, role_id, scope, tag_json, must, now_ms()],
             )?;
             Ok(Ok(c.last_insert_rowid()))
         })
@@ -686,6 +690,8 @@ pub struct UpdateUser {
     role_id: Option<i64>,
     #[serde(default, deserialize_with = "some_value")]
     server_scope: Option<Value>,
+    #[serde(default)]
+    tag_scope: Option<Vec<i64>>,
     #[serde(default)]
     disabled: Option<bool>,
     #[serde(default)]
@@ -740,6 +746,9 @@ pub async fn update_user(State(state): State<S>, user: AuthUser, Path(uid): Path
             }
             if let Some(s) = &scope {
                 tx.execute("UPDATE users SET server_scope = ?1 WHERE id = ?2", params![s, uid])?;
+            }
+            if let Some(t) = &b.tag_scope {
+                tx.execute("UPDATE users SET tag_scope = ?1 WHERE id = ?2", params![serde_json::to_string(t).unwrap_or_else(|_| "[]".into()), uid])?;
             }
             if let Some(d) = b.disabled {
                 tx.execute("UPDATE users SET disabled = ?1 WHERE id = ?2", params![d, uid])?;

@@ -8,6 +8,8 @@ export interface SeriesDef {
   values: (number | null)[];
   /** CSS custom property holding the color, e.g. "--series-1". */
   color: string;
+  /** Optional second value shown next to the main one in the tooltip, e.g. absolute RAM used. Same length as ts. */
+  detail?: (string | null)[];
 }
 
 interface Props {
@@ -35,7 +37,7 @@ function hexAlpha(hex: string, a: number) {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
 }
 
-function tooltipPlugin(fmt: (v: number) => string, labels: string[], colors: string[], live: boolean): uPlot.Plugin {
+function tooltipPlugin(fmt: (v: number) => string, labels: string[], colors: string[], live: boolean, detail: (series: number, idx: number) => string | null): uPlot.Plugin {
   let tip: HTMLDivElement;
   return {
     hooks: {
@@ -59,7 +61,7 @@ function tooltipPlugin(fmt: (v: number) => string, labels: string[], colors: str
         let rows = "";
         for (let i = 1; i < u.data.length; i++) {
           const v = u.data[i][idx];
-          rows += `<div class="r"><i style="background:${colors[i - 1]}"></i>${labels[i - 1]}<b>${v == null ? "—" : fmt(v as number)}</b></div>`;
+          rows += `<div class="r"><i style="background:${colors[i - 1]}"></i>${labels[i - 1]}<b>${v == null ? "—" : (detail(i - 1, idx) ? `<span class="d">${detail(i - 1, idx)}</span> ` : "") + fmt(v as number)}</b></div>`;
         }
         tip.innerHTML = `<div class="t">${time}</div>${rows}`;
         tip.style.display = "block";
@@ -76,6 +78,8 @@ function tooltipPlugin(fmt: (v: number) => string, labels: string[], colors: str
 export function TimeChart({ ts, series, fmt, height = 180, yMax, live = false, empty = "No data for this period", minTop = 0 }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot | null>(null);
+  const seriesRef = useRef(series);
+  seriesRef.current = series;
   const { resolved } = useTheme();
   const shape = series.map((s) => s.label + s.color).join("|");
 
@@ -145,7 +149,7 @@ export function TimeChart({ ts, series, fmt, height = 180, yMax, live = false, e
           spanGaps: false,
         })),
       ],
-      plugins: [tooltipPlugin(fmt, series.map((s) => s.label), colors, live)],
+      plugins: [tooltipPlugin(fmt, series.map((s) => s.label), colors, live, (si, i) => seriesRef.current[si]?.detail?.[i] ?? null)],
     };
     plot.current?.destroy();
     plot.current = new uPlot(opts, data, el);

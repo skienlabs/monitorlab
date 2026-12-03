@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ChevronRight, Globe2, Lock, MoreVertical, Pause, Pencil, Play, Plus, RotateCcw, Trash2, Zap } from "lucide-react";
+import { Activity, ChevronRight, Gauge, Globe2, Lock, MoreVertical, Pause, Pencil, Play, Plus, RotateCcw, Trash2, Zap } from "lucide-react";
+import { BigRing } from "../components/BigRing";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { Dialog, Empty, ErrorBanner, Loading, Menu, Seg, Spinner, useConfirm, usePoll, useToast, Sorted } from "../components/ui";
@@ -254,11 +255,43 @@ export function UptimePage() {
         {can("alerts.manage") && <button className="btn filled" onClick={() => setEdit("new")}><Plus size={18} /> Add monitor</button>}
       </div>
       {data.length > 0 && (
-        <div className="grid grid-4" style={{ marginBottom: 16 }}>
-          <div className="card kpi" data-accent="net"><div className="label"><Globe2 size={16} /> Monitors</div><div className="value">{data.length}</div></div>
-          <div className="card kpi" data-accent={down ? "crit" : "good"}><div className="label">Down</div><div className="value">{down}</div></div>
-          <div className="card kpi" data-accent={certSoon ? "warn" : "good"}><div className="label"><Lock size={16} /> Certificates expiring</div><div className="value">{certSoon}</div></div>
-          <div className="card kpi" data-accent="cpu"><div className="label">Average uptime (30 days)</div><div className="value">{upPct(data.reduce((a, m) => a + (m.uptime_30d ?? 100), 0) / data.length)}</div></div>
+        <div className="grid grid-4 kpi-grid" style={{ marginBottom: 16 }}>
+          <div className="card kpi kpi2" data-accent="net">
+            <div className="label"><Globe2 size={16} /> Monitors</div>
+            <div className="value big">{data.length}</div>
+            <div className="chips">
+              <span className="kchip"><b>{data.filter((m) => m.state === "up").length}</b> up</span>
+              {data.some((m) => m.state === "degraded") && <span className="kchip"><b>{data.filter((m) => m.state === "degraded").length}</b> degraded</span>}
+              {data.some((m) => m.state === "paused") && <span className="kchip"><b>{data.filter((m) => m.state === "paused").length}</b> paused</span>}
+            </div>
+          </div>
+          <div className={`card kpi kpi2 ${down ? "glow-crit" : ""}`} data-accent={down ? "crit" : "good"}>
+            <div className="label"><Activity size={16} /> {down ? "Down right now" : "All systems up"}</div>
+            <div className="value big">{down}</div>
+            <div className="chips">
+              {down ? data.filter((m) => m.state === "down").slice(0, 3).map((m) => <span key={m.id} className="kchip"><b>{m.name}</b></span>) : <span className="kchip">every monitor answering</span>}
+            </div>
+          </div>
+          <div className="card kpi kpi2" data-accent={certSoon ? "warn" : "good"}>
+            <div className="label"><Lock size={16} /> Certificates expiring</div>
+            <div className="value big">{certSoon}</div>
+            <div className="chips">
+              {(() => {
+                const next = data.filter((m) => m.cert_expires).sort((a, b) => (a.cert_expires ?? 0) - (b.cert_expires ?? 0))[0];
+                return next ? <span className="kchip">next: <b>{next.name}</b> in <b>{Math.max(0, Math.floor(((next.cert_expires ?? 0) - Date.now()) / 86400000))}d</b></span> : <span className="kchip">no HTTPS monitors</span>;
+              })()}
+            </div>
+          </div>
+          <div className="card kpi kpi2" data-accent="cpu">
+            <div className="label"><Gauge size={16} /> Average uptime · 30 days</div>
+            <div className="kpi-body">
+              <BigRing value={data.reduce((a, m) => a + (m.uptime_30d ?? 100), 0) / data.length} warn={99} crit={95} invert />
+              <div className="kpi-side">
+                <div className="value">{upPct(data.reduce((a, m) => a + (m.uptime_30d ?? 100), 0) / data.length)}</div>
+                <div className="foot">across {data.length} monitors</div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
       {tags.some((t) => data.some((m) => m.tags?.includes(t.id))) && (

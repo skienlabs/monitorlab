@@ -513,7 +513,10 @@ pub async fn create_maintenance(State(state): State<S>, user: AuthUser, Json(b):
         return Err(ApiError::bad("Reason is too long (max 200 characters)"));
     }
     if let Some(t) = &b.target {
-        if !t.starts_with("monitor:") && !user.can_server(t) {
+        if !match t.strip_prefix("monitor:") {
+            Some(m) => m.parse::<i64>().map(|m| user.can_monitor(m)).unwrap_or(false),
+            None => user.can_server(t),
+        } {
             return Err(ApiError::not_found("Server not found"));
         }
     }
@@ -1075,7 +1078,10 @@ pub async fn list(State(state): State<S>, user: AuthUser, Query(q): Query<ListQu
         .into_iter()
         .filter(|r| {
             let id = r["server_id"].as_str().unwrap_or("");
-            id.starts_with("monitor:") || user.can_server(id)
+            match id.strip_prefix("monitor:") {
+                Some(m) => m.parse::<i64>().map(|m| user.can_monitor(m)).unwrap_or(false),
+                None => user.can_server(id),
+            }
         })
         .map(|mut r| {
             let id = r["server_id"].as_str().unwrap_or("").to_string();

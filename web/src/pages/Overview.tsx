@@ -225,7 +225,7 @@ export function Overview() {
         </div>
       </div>
 
-      <div className="row wrap" style={{ marginBottom: 16, gap: 12 }}>
+      <div className="row wrap filter-bar" style={{ marginBottom: 14, gap: 12 }}>
         <SearchBox value={q} onChange={setQ} placeholder="Search by name, host or IP" />
         <Seg<Filter>
           value={filter}
