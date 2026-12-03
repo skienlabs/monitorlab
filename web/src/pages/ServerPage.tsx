@@ -406,7 +406,7 @@ export function ServerPage() {
       { key: "schedule", label: "Scheduled", icon: <CalendarClock size={17} />, show: !!caps?.schedule && can("services.view") },
       { key: "syslogs", label: s?.hello?.os === "windows" ? "Event Log" : "System logs", icon: <ScrollText size={17} />, show: !!caps?.system_logs && can("logs.view") },
       { key: "alerts", label: "Alerts", icon: <BellRing size={17} />, show: true },
-      { key: "shell", label: s?.hello?.os === "windows" ? "PowerShell" : "Shell", icon: <SquareTerminal size={17} />, show: !!caps?.host_shell && can("shell.host") },
+      { key: "shell", label: s?.hello?.os === "windows" ? "PowerShell" : "Shell", icon: s?.hello?.os === "windows" ? <BrandIcon brand="powershell" size={17} /> : <SquareTerminal size={17} />, show: !!caps?.host_shell && can("shell.host") },
       { key: "postgres", label: "PostgreSQL", icon: <BrandIcon brand="postgresql" size={17} />, show: !!caps?.postgres && can("postgres.view") },
       { key: "mssql", label: "SQL Server", icon: <BrandIcon brand="sqlserver" size={17} />, show: !!caps?.mssql && can("mssql.view") },
       { key: "iis", label: "IIS", icon: <Globe size={17} />, show: !!caps?.iis && can("iis.view") },

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Box, CircleCheck, CloudOff, Globe, Plus, ServerCog, ServerOff, TriangleAlert } from "lucide-react";
+import { CircleCheck, CloudOff, Globe, Plus, ServerCog, ServerOff, TriangleAlert } from "lucide-react";
 import { useServers } from "../servers";
 import { Layers } from "lucide-react";
 import { useAuth } from "../auth";
@@ -123,7 +123,7 @@ function ServerCard({ s, tags }: { s: Server; tags: Tag[] }) {
 
       <div className="srv-foot">
         {caps?.docker && (
-          <span className="mini" title="Containers running / total"><Box size={13} /> {m?.docker ? `${m.docker.running}/${m.docker.total}` : ""}</span>
+          <span className="mini" title="Containers running / total"><BrandIcon brand="docker" size={14} /> {m?.docker ? `${m.docker.running}/${m.docker.total}` : ""}</span>
         )}
         {caps?.kubernetes && (
           <span className={`mini ${k8sBad ? "bad" : ""}`} title="Kubernetes pods running / total"><BrandIcon brand="kubernetes" size={13} /> {m?.k8s ? `${m.k8s.pods_running}/${m.k8s.pods}` : ""}</span>

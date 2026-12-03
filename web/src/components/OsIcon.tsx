@@ -39,7 +39,7 @@ function Glyph({ os, size }: { os?: string | null; size: number }) {
 }
 
 /** Product logos shipped in /brand (SQL Server, Docker, Kubernetes, Azure SQL). */
-export function BrandIcon({ brand, size = 16 }: { brand: "sqlserver" | "docker" | "kubernetes" | "azure-sql" | "postgresql"; size?: number }) {
-  const file = brand === "docker" ? "docker.svg" : brand === "kubernetes" ? "kubernetes.svg" : brand === "azure-sql" ? "azure-sql.svg" : brand === "postgresql" ? "postgresql.svg" : "sqlserver.svg";
+export function BrandIcon({ brand, size = 16 }: { brand: "sqlserver" | "docker" | "kubernetes" | "azure-sql" | "postgresql" | "powershell"; size?: number }) {
+  const file = brand === "docker" ? "docker.svg" : brand === "kubernetes" ? "kubernetes.svg" : brand === "azure-sql" ? "azure-sql.svg" : brand === "postgresql" ? "postgresql.svg" : brand === "powershell" ? "powershell.svg" : "sqlserver.svg";
   return <img src={`/brand/${file}`} width={size} height={size} alt="" aria-hidden style={{ objectFit: "contain", flex: "none" }} />;
 }
