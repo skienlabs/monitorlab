@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { CalendarClock, BellRing, Wrench, Box, Boxes, ChevronRight, Cog, Layers3, ScrollText, Database, Globe, HardDrive, Layers, Network, RefreshCw, Sparkles, Activity, Cpu, SquareTerminal } from "lucide-react";
+import { ChevronDown, CalendarClock, BellRing, Wrench, Box, Boxes, ChevronRight, Cog, Layers3, ScrollText, Database, Globe, HardDrive, Layers, Network, RefreshCw, Sparkles, Activity, Cpu, SquareTerminal } from "lucide-react";
 import { api, openStream, rpc } from "../api";
 import { useAuth } from "../auth";
 import type { Metrics, Server } from "../types";
@@ -28,14 +28,30 @@ interface MetricsResp {
   series: Record<string, (number | null)[]>;
 }
 
-export function ChartCard({ title, now, accent, children }: { title: string; now?: ReactNode; accent?: string; children: ReactNode }) {
+/** A chart card that can be folded away; the choice is remembered per title. */
+export function ChartCard({ title, now, accent, children, defaultOpen = true }: { title: string; now?: ReactNode; accent?: string; children: ReactNode; defaultOpen?: boolean }) {
+  const key = `ml.chart.${title}`;
+  const [open, setOpen] = useState<boolean>(() => {
+    try {
+      const v = localStorage.getItem(key);
+      return v == null ? defaultOpen : v === "1";
+    } catch {
+      return defaultOpen;
+    }
+  });
+  const toggle = () =>
+    setOpen((o) => {
+      try { localStorage.setItem(key, o ? "0" : "1"); } catch {}
+      return !o;
+    });
   return (
-    <div className="card chart-card" data-accent={accent}>
-      <div className="chart-head">
+    <div className={`card chart-card ${open ? "" : "folded"}`} data-accent={accent}>
+      <button type="button" className="chart-head chart-toggle" onClick={toggle} aria-expanded={open}>
+        <ChevronDown size={18} className="chev" />
         <h3>{title}</h3>
         {now != null && <div className="now">{now}</div>}
-      </div>
-      {children}
+      </button>
+      {open && children}
     </div>
   );
 }
@@ -163,34 +179,12 @@ function OverviewTab({ s }: { s: Server }) {
         <Seg<Range> value={range} onChange={setRange} options={RANGES.map((r) => ({ value: r, label: r }))} />
       </div>
 
-      <div className="grid grid-2">
+      <div className="grid grid-2 chart-grid">
         <ChartCard title="CPU usage" accent="cpu" now={pct(m?.cpu)}>
           <TimeChart ts={ts} series={[{ label: "CPU", values: col("cpu"), color: "--accent-cpu" }]} fmt={pctFmt} yMax={100} />
         </ChartCard>
         <ChartCard title="Memory usage" accent="mem" now={m ? pct(ratio(m.mem_used, m.mem_total)) : "—"}>
           <TimeChart ts={ts} series={[{ label: "Memory", values: col("mem_pct"), color: "--accent-mem" }]} fmt={pctFmt} yMax={100} />
-        </ChartCard>
-        <ChartCard title="Network throughput" accent="net">
-          <TimeChart
-            ts={ts}
-            series={[
-              { label: "Received", values: col("net_rx"), color: "--series-1" },
-              { label: "Sent", values: col("net_tx"), color: "--series-2" },
-            ]}
-            fmt={rateFmt}
-            minTop={1024}
-          />
-        </ChartCard>
-        <ChartCard title="Disk I/O" accent="disk">
-          <TimeChart
-            ts={ts}
-            series={[
-              { label: "Read", values: col("disk_read"), color: "--series-1" },
-              { label: "Write", values: col("disk_write"), color: "--series-2" },
-            ]}
-            fmt={rateFmt}
-            minTop={1024}
-          />
         </ChartCard>
         {hasMssql && (
           <>
@@ -202,12 +196,34 @@ function OverviewTab({ s }: { s: Server }) {
             </ChartCard>
           </>
         )}
+        <ChartCard title="Network throughput" accent="net" defaultOpen={false}>
+          <TimeChart
+            ts={ts}
+            series={[
+              { label: "Received", values: col("net_rx"), color: "--series-1" },
+              { label: "Sent", values: col("net_tx"), color: "--series-2" },
+            ]}
+            fmt={rateFmt}
+            minTop={1024}
+          />
+        </ChartCard>
+        <ChartCard title="Disk I/O" accent="disk" defaultOpen={false}>
+          <TimeChart
+            ts={ts}
+            series={[
+              { label: "Read", values: col("disk_read"), color: "--series-1" },
+              { label: "Write", values: col("disk_write"), color: "--series-2" },
+            ]}
+            fmt={rateFmt}
+            minTop={1024}
+          />
+        </ChartCard>
         {hasIis && (
           <>
-            <ChartCard title="IIS worker CPU" accent="docker" now={pct(m?.iis?.worker_cpu)}>
+            <ChartCard title="IIS worker CPU" accent="docker" defaultOpen={false} now={pct(m?.iis?.worker_cpu)}>
               <TimeChart ts={ts} series={[{ label: "w3wp", values: col("iis_cpu"), color: "--accent-docker" }]} fmt={pctFmt} yMax={100} />
             </ChartCard>
-            <ChartCard title="IIS worker memory" accent="docker" now={bytes(m?.iis?.worker_mem)}>
+            <ChartCard title="IIS worker memory" accent="docker" defaultOpen={false} now={bytes(m?.iis?.worker_mem)}>
               <TimeChart ts={ts} series={[{ label: "w3wp", values: col("iis_mem"), color: "--accent-docker" }]} fmt={bytesFmt} minTop={1048576} />
             </ChartCard>
           </>

@@ -640,20 +640,25 @@ tr.selected > td { background: color-mix(in srgb, var(--primary) 8%, transparent
 .table td:has(> .beats) { width: 212px; }
 
 /* ---------------------------------------------------------------- overview 1.3.1: fleet strip, ring cards, tags */
-.fleet { padding: 16px 22px 14px; margin-bottom: 18px; display: flex; flex-direction: column; gap: 12px; }
-.fleet-nums { display: flex; flex-wrap: wrap; gap: 8px 36px; align-items: baseline; }
-.fleet-nums > div { display: flex; align-items: baseline; gap: 8px; }
-.fleet-nums .big { font-size: 28px; font-weight: 500; line-height: 1; }
-.fleet-nums svg { align-self: center; }
-.fleet-nums .good { color: var(--good-text); }
-.fleet-nums .warn { color: var(--warn-text); }
-.fleet-nums .off { color: var(--text-2); }
-.fleet-nums .dim { color: var(--text-3); }
-.fleet-bar { display: flex; gap: 3px; height: 8px; }
-.fleet-bar i { border-radius: 99px; min-width: 8px; }
-.fleet-bar .g { background: var(--good); }
-.fleet-bar .w { background: var(--warn); }
-.fleet-bar .o { background: var(--text-3); opacity: .55; }
+.fleet { display: flex; align-items: center; gap: 28px; margin-bottom: 20px; flex-wrap: wrap; }
+.fleet-donut { position: relative; width: 96px; height: 96px; flex: none; }
+.fleet-donut .seg-bg { fill: none; stroke: var(--surface-3); stroke-width: 9; }
+.fleet-donut .seg { fill: none; stroke-width: 9; stroke-linecap: round; }
+.fleet-donut .seg.g { stroke: var(--good); }
+.fleet-donut .seg.w { stroke: var(--warn); }
+.fleet-donut .seg.o { stroke: var(--text-3); }
+.fleet-donut .mid { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.05; }
+.fleet-donut .mid b { font-size: 26px; font-weight: 600; }
+.fleet-donut .mid span { font-size: 11px; color: var(--text-3); }
+.fleet-tiles { display: flex; gap: 14px; flex-wrap: wrap; flex: 1; min-width: 0; }
+.ftile { --c: var(--text-3); flex: 1 1 150px; max-width: 260px; display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 12px; align-items: center; padding: 14px 18px; border-radius: 18px; background: color-mix(in srgb, var(--c) 13%, var(--surface)); border: 1px solid color-mix(in srgb, var(--c) 30%, transparent); }
+.ftile .ic { grid-row: 1 / 3; width: 42px; height: 42px; border-radius: 14px; display: grid; place-items: center; background: color-mix(in srgb, var(--c) 22%, transparent); color: var(--c); }
+.ftile b { font-size: 28px; font-weight: 600; line-height: 1; color: var(--c); }
+.ftile span:last-child { font-size: 12.5px; color: var(--text-2); }
+.ftile.good { --c: var(--good); }
+.ftile.warn { --c: var(--warn); }
+.ftile.off { --c: #8b5cf6; }
+.ftile.idle { --c: var(--text-3); opacity: .8; }
 
 .tag-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
 .tag-chip {
@@ -677,15 +682,24 @@ tr.selected > td { background: color-mix(in srgb, var(--primary) 8%, transparent
   background: var(--surface); border: 1px solid var(--outline-soft); border-radius: var(--radius);
   transition: transform 160ms var(--ease), box-shadow 160ms var(--ease), border-color 160ms;
 }
-.srv::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 5px; background: var(--good); }
-.srv.warning::before { background: var(--warn); }
-.srv.critical::before { background: var(--crit); }
-.srv.offline::before, .srv.pending::before { background: var(--text-3); opacity: .5; }
-.srv.critical { border-color: color-mix(in srgb, var(--crit) 40%, var(--outline-soft)); }
+.srv { --os: #64748b; background-image: linear-gradient(160deg, color-mix(in srgb, var(--os) 10%, transparent), transparent 55%); }
+.srv.os-win { --os: #2d8cf0; }
+.srv.os-ubuntu { --os: #e95420; }
+.srv.os-debian { --os: #d70a53; }
+.srv.os-rhel { --os: #ee0000; }
+.srv.os-linux { --os: #eab308; }
+.srv.os-mac { --os: #8b5cf6; }
+.srv.warning { border-color: color-mix(in srgb, var(--warn) 55%, var(--outline-soft)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 25%, transparent); }
+.srv.critical { border-color: var(--crit); animation: crit-glow 2.4s ease-in-out infinite; }
+@keyframes crit-glow {
+  0%, 100% { box-shadow: 0 0 0 1px var(--crit), 0 0 14px 2px color-mix(in srgb, var(--crit) 45%, transparent); }
+  50% { box-shadow: 0 0 0 1px var(--crit), 0 0 26px 6px color-mix(in srgb, var(--crit) 65%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) { .srv.critical { animation: none; box-shadow: 0 0 0 1px var(--crit), 0 0 20px 4px color-mix(in srgb, var(--crit) 50%, transparent); } }
 .srv:hover { transform: translateY(-2px); box-shadow: var(--shadow-2); text-decoration: none; }
 .srv.offline .rings, .srv.offline .srv-name { opacity: .6; }
 .srv-head { display: flex; align-items: center; gap: 12px; }
-.srv-os { position: relative; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--surface-2); color: var(--text-2); flex: none; }
+.srv-os { position: relative; width: 42px; height: 42px; border-radius: 13px; display: grid; place-items: center; background: color-mix(in srgb, var(--os) 20%, var(--surface-2)); color: var(--os); flex: none; }
 .pip { position: absolute; right: -3px; bottom: -3px; width: 12px; height: 12px; border-radius: 50%; background: var(--good); border: 2px solid var(--surface); }
 .pip.warning { background: var(--warn); }
 .pip.critical { background: var(--crit); }
@@ -697,11 +711,21 @@ tr.selected > td { background: color-mix(in srgb, var(--primary) 8%, transparent
 .ring { position: relative; width: 56px; display: flex; flex-direction: column; align-items: center; }
 .ring svg { display: block; }
 .ring .track { fill: none; stroke: var(--surface-3); stroke-width: 5; }
-.ring .arc { fill: none; stroke: var(--good); stroke-width: 5; stroke-linecap: round; transition: stroke-dasharray 500ms var(--ease); }
+.ring .arc { fill: none; stroke: var(--ring, var(--good)); stroke-width: 5; stroke-linecap: round; transition: stroke-dasharray 500ms var(--ease); }
+.ring.a-cpu { --ring: var(--accent-cpu); }
+.ring.a-mem { --ring: var(--accent-mem); }
+.ring.a-disk { --ring: var(--accent-net); }
 .ring.warn .arc { stroke: var(--warn); }
 .ring.crit .arc { stroke: var(--crit); }
+.disk-ring { position: relative; cursor: default; }
+.disk-ring .ring { animation: ring-in 260ms var(--ease); }
+@keyframes ring-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.disk-dots { position: absolute; left: 0; right: 0; bottom: -9px; display: flex; justify-content: center; gap: 4px; }
+.disk-dots i { width: 5px; height: 5px; border-radius: 99px; background: var(--surface-3); }
+.disk-dots i.on { background: var(--accent-net); }
+.rings { padding-bottom: 8px; }
 .ring .num { position: absolute; top: 15px; left: 0; right: 0; text-align: center; font-size: 14px; font-weight: 600; }
-.ring .lab { margin-top: 2px; font-size: 11px; color: var(--text-3); letter-spacing: .04em; text-transform: uppercase; }
+.ring .lab { margin-top: 2px; max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-3); letter-spacing: .04em; text-transform: uppercase; }
 .srv-issue { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 10px; font-size: 12.5px; min-width: 0; }
 .srv-issue.warn { background: var(--warn-soft); color: var(--warn-text); }
 .srv-issue.crit { background: var(--crit-soft); color: var(--crit-text); }
@@ -750,3 +774,15 @@ tr.selected > td { background: color-mix(in srgb, var(--primary) 8%, transparent
   .toolbar .seg { max-width: 100%; overflow-x: auto; }
   .terminal-wrap { height: calc(100dvh - 300px); }
 }
+
+/* ---------------------------------------------------------------- folding chart cards, alignment */
+.chart-toggle { width: 100%; background: none; border: 0; padding: 0; margin: 0 0 6px; color: inherit; font: inherit; text-align: left; cursor: pointer; align-items: center; }
+.chart-toggle .chev { color: var(--text-3); transition: transform 160ms var(--ease); flex: none; align-self: center; }
+.chart-card.folded .chart-toggle { margin-bottom: 0; }
+.chart-card.folded .chart-toggle .chev { transform: rotate(-90deg); }
+.chart-card.folded { padding-bottom: 12px; }
+.chart-toggle:hover h3 { color: var(--primary); }
+.chart-grid { align-items: start; }
+.grid.grid-2 { align-items: start; }
+.srv-foot .mini { min-width: 0; }
+.srv-foot { min-height: 20px; }

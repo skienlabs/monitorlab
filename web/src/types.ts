@@ -69,6 +69,7 @@ export interface Tag {
   color: string;
   icon: string;
   servers: string[];
+  monitors?: number[];
 }
 
 export interface Server {

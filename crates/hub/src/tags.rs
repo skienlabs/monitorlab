@@ -43,11 +43,21 @@ pub async fn list(State(state): State<S>, user: AuthUser) -> ApiResult<Json<Valu
         })
         .await?;
     let map = server_tag_map(&state).await;
+    let mon_rows: Vec<(i64, i64)> = state
+        .db
+        .run(|c| {
+            let mut st = c.prepare("SELECT tag_id, monitor_id FROM monitor_tags")?;
+            let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(v)
+        })
+        .await
+        .unwrap_or_default();
     let out: Vec<Value> = tags
         .into_iter()
         .map(|(id, name, color, icon)| {
             let servers: Vec<&String> = map.iter().filter(|(s, t)| t.contains(&id) && user.can_server(s)).map(|(s, _)| s).collect();
-            json!({ "id": id, "name": name, "color": color, "icon": icon, "servers": servers })
+            let monitors: Vec<i64> = mon_rows.iter().filter(|(t, _)| *t == id).map(|(_, m)| *m).collect();
+            json!({ "id": id, "name": name, "color": color, "icon": icon, "servers": servers, "monitors": monitors })
         })
         .collect();
     Ok(Json(json!(out)))
@@ -63,6 +73,9 @@ pub struct TagBody {
     /// Servers carrying this tag (replaces the current set when given).
     #[serde(default)]
     servers: Option<Vec<String>>,
+    /// Uptime monitors carrying this tag (replaces the current set when given).
+    #[serde(default)]
+    monitors: Option<Vec<i64>>,
 }
 
 fn clean(b: &TagBody) -> ApiResult<(String, String, String)> {
@@ -81,6 +94,14 @@ fn clean(b: &TagBody) -> ApiResult<(String, String, String)> {
     Ok((name.to_string(), color, icon))
 }
 
+fn set_monitors(c: &rusqlite::Connection, tag: i64, monitors: &[i64]) -> rusqlite::Result<()> {
+    c.execute("DELETE FROM monitor_tags WHERE tag_id = ?1", [tag])?;
+    for m in monitors {
+        c.execute("INSERT OR IGNORE INTO monitor_tags (monitor_id, tag_id) SELECT id, ?2 FROM monitors WHERE id = ?1", params![m, tag])?;
+    }
+    Ok(())
+}
+
 fn set_servers(c: &rusqlite::Connection, tag: i64, servers: &[String]) -> rusqlite::Result<()> {
     c.execute("DELETE FROM server_tags WHERE tag_id = ?1", [tag])?;
     for s in servers {
@@ -93,6 +114,7 @@ pub async fn create(State(state): State<S>, user: AuthUser, Json(b): Json<TagBod
     user.require(rbac::SERVERS_MANAGE)?;
     let (name, color, icon) = clean(&b)?;
     let servers = b.servers.clone().unwrap_or_default();
+    let monitors = b.monitors.clone().unwrap_or_default();
     let n2 = name.clone();
     let id = state
         .db
@@ -103,6 +125,7 @@ pub async fn create(State(state): State<S>, user: AuthUser, Json(b): Json<TagBod
             c.execute("INSERT INTO tags (name, color, icon) VALUES (?1,?2,?3)", params![n2, color, icon])?;
             let id = c.last_insert_rowid();
             set_servers(c, id, &servers)?;
+            set_monitors(c, id, &monitors)?;
             Ok(Some(id))
         })
         .await?
@@ -115,6 +138,7 @@ pub async fn update(State(state): State<S>, user: AuthUser, Path(id): Path<i64>,
     user.require(rbac::SERVERS_MANAGE)?;
     let (name, color, icon) = clean(&b)?;
     let servers = b.servers.clone();
+    let monitors = b.monitors.clone();
     let n2 = name.clone();
     let found = state
         .db
@@ -128,6 +152,9 @@ pub async fn update(State(state): State<S>, user: AuthUser, Path(id): Path<i64>,
             }
             if let Some(s) = servers {
                 set_servers(c, id, &s)?;
+            }
+            if let Some(m) = monitors {
+                set_monitors(c, id, &m)?;
             }
             Ok(Some(true))
         })
@@ -179,5 +206,21 @@ pub async fn set_for_server(State(state): State<S>, user: AuthUser, Path(id): Pa
         })
         .await?;
     audit(&state, Some(&user), "", AuditEntry { action: "server_tags_changed", server: Some((&id, "")), target: None, detail: None, ok: true }).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Replace the tags of one uptime monitor.
+pub async fn set_for_monitor(State(state): State<S>, user: AuthUser, Path(id): Path<i64>, Json(b): Json<ServerTagsBody>) -> ApiResult<Json<Value>> {
+    user.require(rbac::ALERTS_MANAGE)?;
+    state
+        .db
+        .run(move |c| {
+            c.execute("DELETE FROM monitor_tags WHERE monitor_id = ?1", [id])?;
+            for t in &b.tags {
+                c.execute("INSERT OR IGNORE INTO monitor_tags (monitor_id, tag_id) SELECT ?1, id FROM tags WHERE id = ?2", params![id, t])?;
+            }
+            Ok(())
+        })
+        .await?;
     Ok(Json(json!({ "ok": true })))
 }

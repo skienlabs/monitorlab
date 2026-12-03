@@ -127,6 +127,7 @@ fn router(state: S) -> Router {
         .route("/monitors/test", post(monitors::test))
         .route("/monitors/{id}", put(monitors::update).delete(monitors::delete))
         .route("/monitors/{id}/check", post(monitors::check_now))
+        .route("/monitors/{id}/tags", put(tags::set_for_monitor))
         .route("/monitors/{id}/results", get(monitors::results))
         .route("/agent-updates", get(updates::get_settings).put(updates::put_settings))
         .route("/agent-binaries/{file}", put(updates::upload_binary).layer(axum::extract::DefaultBodyLimit::max(80 * 1024 * 1024)))

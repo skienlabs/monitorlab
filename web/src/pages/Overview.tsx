@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Box, Boxes, CircleCheck, CloudOff, Database, Globe, Plus, ServerCog, ServerOff, TriangleAlert } from "lucide-react";
 import { useServers } from "../servers";
@@ -12,19 +12,14 @@ import { TagChip } from "../components/Tag";
 
 type Filter = "all" | "issues" | "linux" | "windows";
 
-function maxDisk(s: Server) {
-  const d = s.latest?.disks ?? [];
-  return d.reduce((m, x) => Math.max(m, ratio(x.used, x.total)), 0);
-}
-
 /** A circular gauge with the value in the middle; the colour follows the thresholds. */
-function Ring({ value, label, warn, crit }: { value: number; label: string; warn: number; crit: number }) {
+function Ring({ value, label, warn, crit, accent }: { value: number; label: string; warn: number; crit: number; accent: string }) {
   const v = Math.max(0, Math.min(100, value));
   const r = 19;
   const c = 2 * Math.PI * r;
   const tone = v >= crit ? "crit" : v >= warn ? "warn" : "ok";
   return (
-    <div className={`ring ${tone}`} title={`${label} ${pct(value)}`}>
+    <div className={`ring ${tone} a-${accent}`} title={`${label} ${pct(value)}`}>
       <svg viewBox="0 0 48 48" width="52" height="52" aria-hidden>
         <circle cx="24" cy="24" r={r} className="track" />
         <circle cx="24" cy="24" r={r} className="arc" strokeDasharray={`${(v / 100) * c} ${c}`} transform="rotate(-90 24 24)" />
@@ -35,19 +30,59 @@ function Ring({ value, label, warn, crit }: { value: number; label: string; warn
   );
 }
 
+/** The system disk by default (C:\\ or /); hovering the gauge scrolls through the other disks. */
+function DiskRing({ s }: { s: Server }) {
+  const disks = s.latest?.disks ?? [];
+  const order = useMemo(() => {
+    const pi = disks.findIndex((d) => d.mount === "/" || d.mount.toUpperCase().startsWith("C:"));
+    const first = pi >= 0 ? pi : Math.max(0, disks.findIndex((d) => !d.removable));
+    return [first, ...disks.map((_, i) => i).filter((i) => i !== first)];
+  }, [disks.map((d) => d.mount).join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [pos, setPos] = useState(0);
+  const [hover, setHover] = useState(false);
+  useEffect(() => {
+    if (!hover || order.length < 2) return;
+    const t = window.setInterval(() => setPos((p) => (p + 1) % order.length), 1300);
+    return () => window.clearInterval(t);
+  }, [hover, order.length]);
+  if (disks.length === 0) return <Ring value={0} label="Disk" accent="disk" warn={85} crit={95} />;
+  const d = disks[order[Math.min(pos, order.length - 1)]];
+  const short = d.mount.length > 7 ? "…" + d.mount.slice(-6) : d.mount;
+  return (
+    <div className="disk-ring" onMouseEnter={() => setHover(true)} onMouseLeave={() => { setHover(false); setPos(0); }} title={disks.map((x) => `${x.mount} ${pct(ratio(x.used, x.total))}`).join("\n")}>
+      <Ring key={d.mount} value={ratio(d.used, d.total)} label={short} accent="disk" warn={85} crit={95} />
+      {order.length > 1 && (
+        <span className="disk-dots" aria-hidden>
+          {order.map((_, i) => <i key={i} className={i === pos ? "on" : ""} />)}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function osTone(s: Server) {
+  const os = s.hello?.os;
+  if (os === "windows") return "os-win";
+  if (os === "macos") return "os-mac";
+  const n = (s.hello?.os_name ?? "").toLowerCase();
+  if (n.includes("ubuntu")) return "os-ubuntu";
+  if (n.includes("debian")) return "os-debian";
+  if (n.includes("red hat") || n.includes("rhel") || n.includes("centos") || n.includes("rocky") || n.includes("alma") || n.includes("fedora")) return "os-rhel";
+  return "os-linux";
+}
+
 function ServerCard({ s, tags }: { s: Server; tags: Tag[] }) {
   const m = s.latest;
   const mem = m ? ratio(m.mem_used, m.mem_total) : 0;
-  const disk = maxDisk(s);
   const caps = s.hello?.capabilities;
   const mine = tags.filter((t) => s.tags?.includes(t.id));
   const issues = s.reasons.length;
   const k8sBad = !!(m?.k8s && (m.k8s.pods_failing > 0 || m.k8s.nodes_ready < m.k8s.nodes));
   return (
-    <Link to={`/servers/${s.id}`} className={`srv ${s.status} ${s.online ? "" : "offline"}`}>
+    <Link to={`/servers/${s.id}`} className={`srv ${s.status} ${s.online ? "" : "offline"} ${osTone(s)}`}>
       <div className="srv-head">
-        <div className="srv-os">
-          <OsIcon os={s.hello?.os} size={22} />
+        <div className={`srv-os ${osTone(s)}`}>
+          <OsIcon os={s.hello?.os} name={s.hello?.os_name} size={24} />
           <span className={`pip ${s.status}`} title={s.status} />
         </div>
         <div className="grow" style={{ minWidth: 0 }}>
@@ -70,9 +105,9 @@ function ServerCard({ s, tags }: { s: Server; tags: Tag[] }) {
 
       {s.online && m ? (
         <div className="rings">
-          <Ring value={m.cpu} label="CPU" warn={85} crit={95} />
-          <Ring value={mem} label="RAM" warn={90} crit={95} />
-          <Ring value={disk} label="Disk" warn={85} crit={95} />
+          <Ring value={m.cpu} label="CPU" accent="cpu" warn={85} crit={95} />
+          <Ring value={mem} label="RAM" accent="mem" warn={90} crit={95} />
+          <DiskRing s={s} />
         </div>
       ) : (
         <div className="small muted srv-idle">{s.enrolled ? `Last seen ${ago(s.last_seen_at)}` : "Install the agent from Servers & agents to start monitoring."}</div>
@@ -96,7 +131,7 @@ function ServerCard({ s, tags }: { s: Server; tags: Tag[] }) {
         {caps?.iis && (
           <span className="mini" title="IIS sites started / total"><Globe size={13} /> {m?.iis ? `${m.iis.sites_started}/${m.iis.sites_total}` : ""}</span>
         )}
-        {caps?.mssql && <span className="mini" title="SQL Server"><Database size={13} /></span>}
+        {caps?.mssql && <span className="mini" title="SQL Server"><Database size={13} /> SQL</span>}
         <span className="spacer" />
         {s.online && m && <span className="tnum small muted">up {duration(m.uptime)}</span>}
       </div>
@@ -165,17 +200,28 @@ export function Overview() {
       </div>
       {error && <ErrorBanner error={error} onRetry={reload} />}
 
-      <div className="fleet card">
-        <div className="fleet-nums">
-          <div><span className="big tnum">{counts.total}</span><span className="small muted">servers</span></div>
-          <div className="good"><CircleCheck size={16} /><span className="big tnum">{counts.ok}</span><span className="small">healthy</span></div>
-          <div className={counts.warn ? "warn" : "dim"}><TriangleAlert size={16} /><span className="big tnum">{counts.warn}</span><span className="small">need attention</span></div>
-          <div className={counts.offline ? "off" : "dim"}><CloudOff size={16} /><span className="big tnum">{counts.offline}</span><span className="small">offline / pending</span></div>
+      <div className="fleet">
+        <div className="fleet-donut">
+          <svg viewBox="0 0 84 84" width="96" height="96" aria-hidden>
+            <circle cx="42" cy="42" r="34" className="seg-bg" />
+            {(() => {
+              const c = 2 * Math.PI * 34;
+              const tot = Math.max(1, counts.total);
+              let off = 0;
+              return [["g", counts.ok], ["w", counts.warn], ["o", counts.offline]].map(([k, n]) => {
+                const len = ((n as number) / tot) * c;
+                const el = (n as number) > 0 ? <circle key={k as string} cx="42" cy="42" r="34" className={`seg ${k}`} strokeDasharray={`${Math.max(0, len - 3)} ${c}`} strokeDashoffset={-off} transform="rotate(-90 42 42)" /> : null;
+                off += len;
+                return el;
+              });
+            })()}
+          </svg>
+          <div className="mid"><b className="tnum">{counts.total}</b><span>servers</span></div>
         </div>
-        <div className="fleet-bar" aria-hidden>
-          {counts.ok > 0 && <i className="g" style={{ flex: counts.ok }} />}
-          {counts.warn > 0 && <i className="w" style={{ flex: counts.warn }} />}
-          {counts.offline > 0 && <i className="o" style={{ flex: counts.offline }} />}
+        <div className="fleet-tiles">
+          <div className="ftile good"><span className="ic"><CircleCheck size={20} /></span><b className="tnum">{counts.ok}</b><span>healthy</span></div>
+          <div className={`ftile ${counts.warn ? "warn" : "idle"}`}><span className="ic"><TriangleAlert size={20} /></span><b className="tnum">{counts.warn}</b><span>need attention</span></div>
+          <div className={`ftile ${counts.offline ? "off" : "idle"}`}><span className="ic"><CloudOff size={20} /></span><b className="tnum">{counts.offline}</b><span>offline / pending</span></div>
         </div>
       </div>
 

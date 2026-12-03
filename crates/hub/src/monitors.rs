@@ -443,6 +443,14 @@ pub async fn list(State(state): State<S>, user: AuthUser) -> ApiResult<Json<Valu
         .db
         .run(|c| {
             let now = now_ms();
+            let mut tag_ids: std::collections::HashMap<i64, Vec<i64>> = Default::default();
+            {
+                let mut tq = c.prepare("SELECT monitor_id, tag_id FROM monitor_tags ORDER BY tag_id")?;
+                for r in tq.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
+                    let (m, t) = r?;
+                    tag_ids.entry(m).or_default().push(t);
+                }
+            }
             let mut st = c.prepare(
                 "SELECT id, name, kind, target, method, expect_status, keyword, interval_secs, timeout_secs, fail_threshold, ssl_warn_days, ignore_tls, slow_ms, enabled, \
                  last_check, last_ok, last_ms, last_error, last_status, fails, cert_expires, cert_issuer, cert_subject FROM monitors ORDER BY name",
@@ -479,6 +487,7 @@ pub async fn list(State(state): State<S>, user: AuthUser) -> ApiResult<Json<Valu
                     "last_check": last_check, "last_ok": r.get::<_, Option<i64>>(15)?, "last_ms": r.get::<_, Option<i64>>(16)?,
                     "last_error": r.get::<_, Option<String>>(17)?, "last_status": r.get::<_, Option<i64>>(18)?, "fails": fails,
                     "cert_expires": r.get::<_, Option<i64>>(20)?, "cert_issuer": r.get::<_, Option<String>>(21)?, "cert_subject": r.get::<_, Option<String>>(22)?,
+                    "tags": tag_ids.get(&id).cloned().unwrap_or_default(),
                     "state": if !enabled { "paused" } else if last_check.is_none() { "pending" } else if fails >= threshold { "down" } else if fails > 0 { "degraded" } else { "up" },
                     "uptime_24h": u24, "uptime_7d": u7, "uptime_30d": u30, "avg_ms_24h": ms24.map(|v| v.round()),
                     "recent": recent,

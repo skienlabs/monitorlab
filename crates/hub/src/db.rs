@@ -220,6 +220,14 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (server_id, tag_id)
     );
     "#,
+    // v6: tags on uptime monitors
+    r#"
+    CREATE TABLE monitor_tags (
+        monitor_id INTEGER NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
+        tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+        PRIMARY KEY (monitor_id, tag_id)
+    );
+    "#,
 ];
 
 impl Db {

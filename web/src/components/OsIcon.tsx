@@ -1,7 +1,17 @@
+import { useState } from "react";
 import { Server } from "lucide-react";
 
 /** Simple generic marks (not vendor logos): a penguin-free Linux terminal glyph and a four-pane window. */
-export function OsIcon({ os, size = 20 }: { os?: string | null; size?: number }) {
+export function OsIcon({ os, size = 20, name }: { os?: string | null; size?: number; name?: string }) {
+  const [broken, setBroken] = useState(false);
+  // Drop your own logo files into web/public/os/ (windows.svg, ubuntu.svg, linux.svg, macos.svg) and they are used automatically.
+  const key = os === "windows" ? "windows" : os === "macos" ? "macos" : (name ?? "").toLowerCase().includes("ubuntu") ? "ubuntu" : os === "linux" ? "linux" : "";
+  if (key && !broken)
+    return <img src={`/os/${key}.svg`} width={size} height={size} alt="" aria-hidden onError={() => setBroken(true)} style={{ objectFit: "contain" }} />;
+  return <Glyph os={os} size={size} />;
+}
+
+function Glyph({ os, size }: { os?: string | null; size: number }) {
   if (os === "windows")
     return (
       <svg width={size} height={size} viewBox="0 0 24 24" aria-label="Windows" role="img">

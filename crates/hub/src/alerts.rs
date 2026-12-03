@@ -39,6 +39,9 @@ pub struct AlertRules {
     pub containers_unhealthy: bool,
     pub mssql_stopped: bool,
     pub iis_stopped: bool,
+    /// Disks other than the system disk (C:\ or /) raise warnings too. Off: they only alert when critical.
+    #[serde(default)]
+    pub disk_secondary_warn: bool,
     /// Kubernetes: node not ready (critical), failing pods / degraded workloads (warning).
     #[serde(default = "yes")]
     pub k8s_problems: bool,
@@ -68,6 +71,7 @@ impl Default for AlertRules {
             containers_unhealthy: true,
             mssql_stopped: true,
             iis_stopped: false,
+            disk_secondary_warn: false,
             k8s_problems: true,
             failed_services: true,
             postgres_problems: true,
@@ -164,6 +168,15 @@ fn pct(u: u64, t: u64) -> f64 {
 
 /// Instant conditions from the latest sample. `sustained` carries the minimum CPU / memory
 /// over each rule's window (None = not enough history yet), so short spikes do not alert.
+/// Index of the system disk: `/` or `C:\`, else the first fixed disk.
+pub fn primary_disk(disks: &[monitorlab_common::DiskInfo]) -> Option<usize> {
+    disks
+        .iter()
+        .position(|d| d.mount == "/" || d.mount.to_ascii_uppercase().starts_with("C:"))
+        .or_else(|| disks.iter().position(|d| !d.removable))
+        .or(if disks.is_empty() { None } else { Some(0) })
+}
+
 pub fn evaluate(m: &MetricsSample, r: &AlertRules, sustained_cpu: Option<f64>, sustained_mem: Option<f64>) -> Vec<(String, Severity, String)> {
     let mut out = Vec::new();
     let cpu_v = if r.cpu.for_min == 0 { Some(m.cpu as f64) } else { sustained_cpu };
@@ -181,9 +194,13 @@ pub fn evaluate(m: &MetricsSample, r: &AlertRules, sustained_cpu: Option<f64>, s
             out.push(("mem".into(), sev, format!("Memory above {:.0}%{dur} (now {mem_now:.0}%)", if sev == Severity::Critical { r.mem.crit } else { r.mem.warn })));
         }
     }
-    for d in &m.disks {
+    let primary = primary_disk(&m.disks);
+    for (i, d) in m.disks.iter().enumerate() {
         let p = pct(d.used, d.total);
         if let Some(sev) = level(p, &r.disk) {
+            if Some(i) != primary && !r.disk_secondary_warn && sev != Severity::Critical {
+                continue;
+            }
             out.push((format!("disk:{}", d.mount), sev, format!("Disk {} at {p:.0}% ({} free)", d.mount, human(d.total.saturating_sub(d.used)))));
         }
     }
@@ -1240,6 +1257,26 @@ mod tests {
         let v = evaluate(&m, &r, Some(96.0), None);
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].1, Severity::Critical);
+    }
+
+    #[test]
+    fn secondary_disk_only_alerts_when_critical() {
+        let mut m = MetricsSample::default();
+        m.disks = vec![
+            DiskInfo { mount: "C:\\".into(), total: 100, used: 74, ..Default::default() },
+            DiskInfo { mount: "D:\\".into(), total: 100, used: 89, ..Default::default() },
+        ];
+        let mut r = AlertRules::default();
+        assert!(evaluate(&m, &r, None, None).iter().all(|x| !x.0.starts_with("disk:")));
+        m.disks[1].used = 97;
+        assert!(evaluate(&m, &r, None, None).iter().any(|x| x.0 == "disk:D:\\" && x.1 == Severity::Critical));
+        m.disks[1].used = 89;
+        r.disk_secondary_warn = true;
+        assert!(evaluate(&m, &r, None, None).iter().any(|x| x.0 == "disk:D:\\"));
+        // The data disk first in the list does not become the system disk.
+        m.disks.reverse();
+        r.disk_secondary_warn = false;
+        assert!(evaluate(&m, &r, None, None).iter().all(|x| !x.0.starts_with("disk:")));
     }
 
     #[test]

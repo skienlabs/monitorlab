@@ -7,9 +7,12 @@ import { Dialog, Empty, ErrorBanner, Loading, Menu, Seg, Spinner, useConfirm, us
 import { TimeChart } from "../components/Chart";
 import { ago, dateTime } from "../format";
 import { ChartCard } from "./ServerPage";
+import { useServers } from "../servers";
+import { TagChip } from "../components/Tag";
 
 export interface Monitor {
   id: number;
+  tags?: number[];
   name: string;
   kind: "http" | "tcp";
   target: string;
@@ -95,6 +98,8 @@ const EMPTY: Form = { name: "", kind: "http", target: "https://", method: "GET",
 export function MonitorDialog({ m, onClose, onSaved }: { m: Monitor | null; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
   const [f, setF] = useState<Form>(m ? { name: m.name, kind: m.kind, target: m.target, method: m.method, expect_status: m.expect_status, keyword: m.keyword, interval_secs: m.interval_secs, timeout_secs: m.timeout_secs, fail_threshold: m.fail_threshold, ssl_warn_days: m.ssl_warn_days, ignore_tls: m.ignore_tls, slow_ms: m.slow_ms, enabled: m.enabled } : EMPTY);
+  const { tags } = useServers();
+  const [tagSel, setTagSel] = useState<number[]>(m?.tags ?? []);
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<any>(null);
@@ -106,8 +111,10 @@ export function MonitorDialog({ m, onClose, onSaved }: { m: Monitor | null; onCl
     setBusy(true);
     setErr(null);
     try {
+      let id = m?.id;
       if (m) await api(`/monitors/${m.id}`, { method: "PUT", body: body() });
-      else await api("/monitors", { method: "POST", body: body() });
+      else id = (await api<{ id: number }>("/monitors", { method: "POST", body: body() })).id;
+      if (id != null && (tagSel.length || m?.tags?.length)) await api(`/monitors/${id}/tags`, { method: "PUT", body: { tags: tagSel } });
       toast(m ? "Monitor saved" : "Monitor added — first check within a few seconds");
       onSaved();
     } catch (e: any) {
@@ -209,6 +216,16 @@ export function MonitorDialog({ m, onClose, onSaved }: { m: Monitor | null; onCl
           </div>
         )}
         {err && <div className="banner crit small">{err}</div>}
+        {tags.length > 0 && (
+          <div className="field">
+            <label>Tags</label>
+            <div className="row wrap" style={{ gap: 8 }}>
+              {tags.map((t) => (
+                <TagChip key={t.id} tag={t} active={tagSel.includes(t.id)} onClick={() => setTagSel((v) => (v.includes(t.id) ? v.filter((x) => x !== t.id) : [...v, t.id]))} />
+              ))}
+            </div>
+          </div>
+        )}
       </form>
     </Dialog>
   );
@@ -221,6 +238,8 @@ export function UptimePage() {
   const toast = useToast();
   const { data, error, reload } = usePoll(() => api<Monitor[]>("/monitors"), [], 15_000);
   const [edit, setEdit] = useState<Monitor | null | "new">(null);
+  const { tags } = useServers();
+  const [tagSel, setTagSel] = useState<number | null>(null);
   if (error && !data) return <div className="page"><ErrorBanner error={error} onRetry={reload} /></div>;
   if (!data) return <Loading />;
   const down = data.filter((m) => m.state === "down").length;
@@ -242,6 +261,14 @@ export function UptimePage() {
           <div className="card kpi" data-accent="cpu"><div className="label">Average uptime (30 days)</div><div className="value">{upPct(data.reduce((a, m) => a + (m.uptime_30d ?? 100), 0) / data.length)}</div></div>
         </div>
       )}
+      {tags.some((t) => data.some((m) => m.tags?.includes(t.id))) && (
+        <div className="tag-row">
+          <button className={`tag-chip md click ${tagSel === null ? "active" : ""}`} style={{ "--tag": "#64748b" } as React.CSSProperties} onClick={() => setTagSel(null)}>All <span className="n">{data.length}</span></button>
+          {tags.filter((t) => data.some((m) => m.tags?.includes(t.id))).map((t) => (
+            <TagChip key={t.id} tag={t} count={data.filter((m) => m.tags?.includes(t.id)).length} active={tagSel === t.id} onClick={() => setTagSel(tagSel === t.id ? null : t.id)} />
+          ))}
+        </div>
+      )}
       {data.length === 0 ? (
         <div className="card">
           <Empty icon={<Globe2 size={28} />} title="No monitors yet">
@@ -250,7 +277,7 @@ export function UptimePage() {
         </div>
       ) : (
         <div className="card table-wrap">
-          <Sorted rows={data} acc={{ name: m => m.name, state: m => m.state, ms: m => m.last_ms, d1: m => m.uptime_24h, d30: m => m.uptime_30d }}>{(S) => (
+          <Sorted rows={tagSel === null ? data : data.filter((m) => m.tags?.includes(tagSel))} acc={{ name: m => m.name, state: m => m.state, ms: m => m.last_ms, d1: m => m.uptime_24h, d30: m => m.uptime_30d }}>{(S) => (
 <table className="table">
             <thead>
               <tr>{S.th("name", "Monitor")}{S.th("state", "Status")}<th style={{ width: 212 }}>Last 60 checks</th>{S.th("ms", "Response", "num")}{S.th("d1", "24 h", "num")}{S.th("d30", "30 days", "num")}<th>SSL</th><th /></tr>
@@ -261,6 +288,11 @@ export function UptimePage() {
                   <td style={{ maxWidth: 320 }}>
                     <Link to={`/uptime/${m.id}`} style={{ fontWeight: 600, color: "var(--text)" }} onClick={(e) => e.stopPropagation()}>{m.name}</Link>
                     <div className="small faint mono ellipsis">{m.target}</div>
+                    {!!m.tags?.length && (
+                      <div className="row wrap" style={{ gap: 4, marginTop: 4 }}>
+                        {tags.filter((t) => m.tags?.includes(t.id)).map((t) => <TagChip key={t.id} tag={t} size="sm" />)}
+                      </div>
+                    )}
                   </td>
                   <td>
                     <span className={`chip ${STATE[m.state][0]}`}>{STATE[m.state][1]}</span>

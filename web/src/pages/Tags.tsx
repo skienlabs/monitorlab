@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pencil, Plus, Tag as TagIcon, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { Dialog, Spinner, useConfirm, useToast } from "../components/ui";
@@ -14,10 +14,15 @@ function TagDialog({ tag, servers, preselect, onClose, onSaved }: { tag: Tag | n
   const [icon, setIcon] = useState(tag?.icon ?? "tag");
   const [sel, setSel] = useState<string[]>(tag?.servers ?? (preselect ? [preselect] : []));
   const [busy, setBusy] = useState(false);
+  const [monitors, setMonitors] = useState<{ id: number; name: string }[]>([]);
+  const [msel, setMsel] = useState<number[]>(tag?.monitors ?? []);
+  useEffect(() => {
+    api<{ id: number; name: string }[]>("/monitors").then(setMonitors).catch(() => {});
+  }, []);
   const save = async () => {
     setBusy(true);
     try {
-      const body = { name, color, icon, servers: sel };
+      const body = { name, color, icon, servers: sel, monitors: msel };
       if (tag) await api(`/tags/${tag.id}`, { method: "PATCH", body });
       else await api("/tags", { method: "POST", body });
       toast(tag ? "Tag saved" : `Tag ${name} created`);
@@ -76,6 +81,19 @@ function TagDialog({ tag, servers, preselect, onClose, onSaved }: { tag: Tag | n
           ))}
         </div>
       </div>
+      {monitors.length > 0 && (
+        <div className="field">
+          <label>Uptime monitors with this tag <span className="muted small">({msel.length} selected)</span></label>
+          <div className="card" style={{ padding: "10px 14px", maxHeight: 180, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
+            {monitors.map((m) => (
+              <label key={m.id} className="check">
+                <input type="checkbox" checked={msel.includes(m.id)} onChange={(e) => setMsel((v) => (e.target.checked ? [...v, m.id] : v.filter((x) => x !== m.id)))} />
+                {m.name}
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="small muted" style={{ display: "flex", gap: 8, alignItems: "center" }}>Preview: <TagChip tag={preview} /></div>
     </Dialog>
   );

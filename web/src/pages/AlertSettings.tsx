@@ -20,6 +20,7 @@ interface Rules {
   containers_unhealthy: boolean;
   mssql_stopped: boolean;
   iis_stopped: boolean;
+  disk_secondary_warn?: boolean;
   k8s_problems: boolean;
   failed_services?: boolean;
   postgres_problems?: boolean;
@@ -132,6 +133,7 @@ export function RulesCard({ serverId }: { serverId?: string }) {
         <Num label="Agent offline after" value={r.offline_min} onChange={(v) => setR({ ...r, offline_min: v })} suffix="minutes without contact" min={1} max={1440} />
         <label className="check"><input type="checkbox" checked={r.containers_unhealthy} onChange={(e) => setR({ ...r, containers_unhealthy: e.target.checked })} /> Unhealthy or restart-looping Docker containers (warning)</label>
         <label className="check"><input type="checkbox" checked={r.mssql_stopped} onChange={(e) => setR({ ...r, mssql_stopped: e.target.checked })} /> SQL Server instance stopped (critical; ignored while another instance on the same server is running)</label>
+        <label className="check"><input type="checkbox" checked={!!r.disk_secondary_warn} onChange={(e) => setR({ ...r, disk_secondary_warn: e.target.checked })} /> Warn about other disks too (default: only the system disk C:\ or / warns; other disks alert once critical)</label>
         <label className="check"><input type="checkbox" checked={r.iis_stopped} onChange={(e) => setR({ ...r, iis_stopped: e.target.checked })} /> IIS site or application pool stopped (warning, off by default: many are stopped on purpose)</label>
         <label className="check"><input type="checkbox" checked={r.k8s_problems ?? true} onChange={(e) => setR({ ...r, k8s_problems: e.target.checked })} /> Kubernetes: node not ready (critical), failing pods or degraded workloads (warning)</label>
         <label className="check"><input type="checkbox" checked={r.postgres_problems ?? true} onChange={(e) => setR({ ...r, postgres_problems: e.target.checked })} /> PostgreSQL unreachable (critical), connections nearly exhausted or replica far behind (warning)</label>
