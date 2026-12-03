@@ -218,7 +218,7 @@ function OverviewTab({ s }: { s: Server }) {
             </ChartCard>
           </>
         )}
-        <ChartCard title="Network throughput" accent="net" defaultOpen={false}>
+        <ChartCard title="Network throughput" accent="net" defaultOpen={false} now={<span style={{ fontSize: 15 }}>↓ {rate(m?.net_rx_bps)} · ↑ {rate(m?.net_tx_bps)}</span>}>
           <TimeChart
             ts={ts}
             series={[
@@ -229,7 +229,7 @@ function OverviewTab({ s }: { s: Server }) {
             minTop={1024}
           />
         </ChartCard>
-        <ChartCard title="Disk I/O" accent="disk" defaultOpen={false}>
+        <ChartCard title="Disk I/O" accent="disk" defaultOpen={false} now={<span style={{ fontSize: 15 }}>R {rate(m?.disk_read_bps)} · W {rate(m?.disk_write_bps)}</span>}>
           <TimeChart
             ts={ts}
             series={[
