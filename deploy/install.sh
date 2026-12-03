@@ -50,11 +50,23 @@ esac
 HUB="${HUB%/}"
 DEST=/tmp/monitorlab-agent.download.$$
 echo "Downloading monitorlab-agent ($ARCH) from $HUB ..."
-if [ -n "$PIN" ]; then
-  # Self-signed hub: skip CA validation but require the exact public key (pinned).
-  curl -fsSL --retry 3 -k --pinnedpubkey "$PIN" -o "$DEST" "$HUB/download/monitorlab-agent-$OSNAME-$ARCH"
-else
-  curl -fsSL --retry 3 -o "$DEST" "$HUB/download/monitorlab-agent-$OSNAME-$ARCH"
+fetch() {
+  if [ -n "$PIN" ]; then
+    # Self-signed hub: skip CA validation but require the exact public key (pinned).
+    curl -fsSL --retry 3 -k --pinnedpubkey "$PIN" -o "$DEST" "$HUB/download/monitorlab-agent-$OSNAME-$ARCH"
+  else
+    curl -fsSL --retry 3 -o "$DEST" "$HUB/download/monitorlab-agent-$OSNAME-$ARCH"
+  fi
+}
+if ! fetch; then
+  echo "" >&2
+  echo "The hub has no monitorlab-agent-$OSNAME-$ARCH build yet." >&2
+  if [ "$OSNAME" = "macos" ]; then
+    echo "macOS agents are built on a Mac and uploaded once. On a Mac with Rust installed, from the repository root:" >&2
+    echo "  HUB=$HUB EMAIL=<your hub login> ./deploy/build-macos-agent.sh" >&2
+    echo "Then run this installer again." >&2
+  fi
+  exit 1
 fi
 chmod 0755 "$DEST"
 

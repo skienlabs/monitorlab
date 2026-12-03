@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { ChevronDown, CalendarClock, BellRing, Wrench, ChevronRight, Cog, Layers3, ScrollText, Database, Globe, HardDrive, Layers, Network, RefreshCw, Sparkles, Activity, Cpu, SquareTerminal } from "lucide-react";
+import { ChevronDown, CalendarClock, BellRing, Wrench, ChevronRight, Cog, Layers3, ScrollText, Globe, HardDrive, Layers, Network, RefreshCw, Sparkles, Activity, Cpu, SquareTerminal } from "lucide-react";
 import { api, openStream, rpc } from "../api";
 import { useAuth } from "../auth";
 import type { Metrics, Server } from "../types";
@@ -407,7 +407,7 @@ export function ServerPage() {
       { key: "syslogs", label: s?.hello?.os === "windows" ? "Event Log" : "System logs", icon: <ScrollText size={17} />, show: !!caps?.system_logs && can("logs.view") },
       { key: "alerts", label: "Alerts", icon: <BellRing size={17} />, show: true },
       { key: "shell", label: s?.hello?.os === "windows" ? "PowerShell" : "Shell", icon: <SquareTerminal size={17} />, show: !!caps?.host_shell && can("shell.host") },
-      { key: "postgres", label: "PostgreSQL", icon: <Database size={17} />, show: !!caps?.postgres && can("postgres.view") },
+      { key: "postgres", label: "PostgreSQL", icon: <BrandIcon brand="postgresql" size={17} />, show: !!caps?.postgres && can("postgres.view") },
       { key: "mssql", label: "SQL Server", icon: <BrandIcon brand="sqlserver" size={17} />, show: !!caps?.mssql && can("mssql.view") },
       { key: "iis", label: "IIS", icon: <Globe size={17} />, show: !!caps?.iis && can("iis.view") },
     ];
