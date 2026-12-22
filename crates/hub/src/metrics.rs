@@ -10,6 +10,10 @@ use monitorlab_common::MetricsSample;
 use crate::db::Db;
 use crate::util::now_ms;
 
+/// Peak columns kept in the 5-minute rollup (same order as the PEAK_SERIES below).
+const PEAKS: &str = "cpu_max, mem_pct_max, net_rx_max, net_tx_max, disk_read_max, disk_write_max, mssql_cpu_max, mssql_mem_max, iis_cpu_max, iis_mem_max";
+/// Series whose highest value is returned as `<name>_max`.
+const PEAK_SERIES: [&str; 10] = ["cpu", "mem_pct", "net_rx", "net_tx", "disk_read", "disk_write", "mssql_cpu", "mssql_mem", "iis_cpu", "iis_mem"];
 const COLS: &str = "cpu, mem_pct, mem_used, swap_pct, net_rx, net_tx, disk_read, disk_write, disk_pct, load1, mssql_cpu, mssql_mem, iis_cpu, iis_mem, containers_running";
 
 pub async fn insert(db: &Db, agent_id: String, m: MetricsSample) -> Result<()> {
@@ -69,17 +73,27 @@ pub async fn query(db: &Db, agent_id: String, range: String, interval_secs: u32)
     let (lookback, table, bucket) = plan(&range);
     let since = now_ms() - lookback;
     db.run(move |c| {
+        // Peaks: raw samples give the exact maximum; rollup rows carry their own (older rows fall back to the average).
+        let peaks: Vec<String> = PEAK_SERIES
+            .iter()
+            .map(|n| if table == "metrics" { format!("MAX({n})") } else { format!("MAX(COALESCE({n}_max, {n}))") })
+            .collect();
         let sql = format!(
             "SELECT (ts / ?3) * ?3 AS t, AVG(cpu), AVG(mem_pct), AVG(mem_used), AVG(swap_pct), AVG(net_rx), AVG(net_tx), \
              AVG(disk_read), AVG(disk_write), MAX(disk_pct), AVG(load1), AVG(mssql_cpu), AVG(mssql_mem), AVG(iis_cpu), AVG(iis_mem), \
-             AVG(containers_running), MAX(cpu) \
-             FROM {table} WHERE agent_id = ?1 AND ts >= ?2 GROUP BY t ORDER BY t"
+             AVG(containers_running), {} \
+             FROM {table} WHERE agent_id = ?1 AND ts >= ?2 GROUP BY t ORDER BY t",
+            peaks.join(", ")
         );
         let mut stmt = c.prepare(&sql)?;
-        let names = [
+        let mut names: Vec<String> = [
             "cpu", "mem_pct", "mem_used", "swap_pct", "net_rx", "net_tx", "disk_read", "disk_write", "disk_pct", "load1",
-            "mssql_cpu", "mssql_mem", "iis_cpu", "iis_mem", "containers_running", "cpu_max",
-        ];
+            "mssql_cpu", "mssql_mem", "iis_cpu", "iis_mem", "containers_running",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        names.extend(PEAK_SERIES.iter().map(|n| format!("{n}_max")));
         let mut ts: Vec<Value> = Vec::new();
         let mut cols: Vec<Vec<Value>> = vec![Vec::new(); names.len()];
         let step = if table == "metrics" { (interval_secs as i64 * 1000).max(bucket) } else { bucket.max(300_000) };
@@ -105,7 +119,7 @@ pub async fn query(db: &Db, agent_id: String, range: String, interval_secs: u32)
         }
         let mut series = serde_json::Map::new();
         for (i, n) in names.iter().enumerate() {
-            series.insert(n.to_string(), Value::Array(std::mem::take(&mut cols[i])));
+            series.insert(n.clone(), Value::Array(std::mem::take(&mut cols[i])));
         }
         Ok(json!({ "range": range, "bucket_ms": bucket, "ts": ts, "series": series }))
     })
@@ -144,10 +158,11 @@ async fn maintenance(db: &Db, raw_days: u32, days: u32) -> Result<()> {
         db.run(move |c| {
             c.execute(
                 &format!(
-                    "INSERT OR REPLACE INTO metrics_5m (agent_id, ts, {COLS}) \
+                    "INSERT OR REPLACE INTO metrics_5m (agent_id, ts, {COLS}, {PEAKS}) \
                      SELECT agent_id, (ts / {B}) * {B}, AVG(cpu), AVG(mem_pct), AVG(mem_used), AVG(swap_pct), AVG(net_rx), AVG(net_tx), \
                      AVG(disk_read), AVG(disk_write), MAX(disk_pct), AVG(load1), AVG(mssql_cpu), AVG(mssql_mem), AVG(iis_cpu), AVG(iis_mem), \
-                     AVG(containers_running) FROM metrics WHERE ts >= ?1 AND ts < ?2 GROUP BY agent_id, (ts / {B})"
+                     AVG(containers_running), MAX(cpu), MAX(mem_pct), MAX(net_rx), MAX(net_tx), MAX(disk_read), MAX(disk_write), \
+                     MAX(mssql_cpu), MAX(mssql_mem), MAX(iis_cpu), MAX(iis_mem) FROM metrics WHERE ts >= ?1 AND ts < ?2 GROUP BY agent_id, (ts / {B})"
                 ),
                 params![from, until],
             )?;

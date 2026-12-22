@@ -38,13 +38,15 @@ It combines what you would otherwise run as Prometheus + Grafana + Dozzle + Port
 ## Quick start (hub)
 
 ```bash
-docker build -t monitorlab-hub .          # builds UI, hub, Linux (static) and Windows agents
+docker build -t monitorlab-hub .          # builds UI, hub, and the Linux (x86-64 + ARM64, static) and Windows agents
 # edit MONITORLAB_PUBLIC_URL / MONITORLAB_TLS_SANS in docker-compose.yml, then:
 docker compose up -d
 docker logs monitorlab                    # shows the generated admin password (once)
 ```
 
 Open `https://<hub>:8443`, sign in, and set a new password. The hub generates a self-signed certificate on first start. Agents pin its SHA-256 fingerprint, so a self-signed certificate is safe for agent traffic. See [TLS](#tls) to use your own certificate.
+
+**ARM (aarch64) hubs and servers.** Both the hub and the agent run on ARM64 Linux (Oracle Ampere, Graviton, Raspberry Pi). The CI publishes one multi-arch image (`linux/amd64` + `linux/arm64`), so `docker compose pull` on an ARM server just works. Every hub image also carries the ARM64 Linux agent, whatever CPU the hub itself runs on, and the install command picks `amd64` or `arm64` from `uname -m`. To build the multi-arch image yourself: `docker buildx build --platform linux/amd64,linux/arm64 -t monitorlab-hub .` (the ARM parts are cross-compiled, no emulation needed for the Rust build). **Moving the hub to a new server:** copy the `/data` volume (it holds the database, the TLS certificate and the secrets) and keep the same `MONITORLAB_PUBLIC_URL`/DNS name; agents then reconnect without re-enrolling.
 
 > Behind a registry mirror: `docker build --build-arg REGISTRY=mirror.gcr.io/library -t monitorlab-hub .`
 
@@ -76,7 +78,7 @@ The workflow waits for the container's Docker health check to report `healthy`. 
 
 In the console, go to **Servers & agents → Add server** and give the server a name. You get a one-time install command (valid for 24 h):
 
-**Linux** (systemd; x86_64; static binary, works on any distro):
+**Linux** (systemd; x86_64 and ARM64; static binary, works on any distro):
 
 ```bash
 curl -fsSL -k --pinnedpubkey 'sha256//…' https://hub:8443/download/install.sh | sudo sh -s -- \
@@ -296,7 +298,7 @@ pip install playwright && python -m playwright install chromium
 python3 tests/ui_walk.py --hub https://127.0.0.1:8443 --email admin@… --password '…' --out shots/
 ```
 
-The e2e suite has 213 checks (242 with `--k8s-mock-dir`). It covers authentication hardening (CSRF, origin checks, throttling, cookie flags), every Docker operation including terminal and log streams, rename and recreate (settings, networks and volumes kept), profiles, photos and sessions, the RBAC matrix, server scoping (by server and by tag, including uptime monitors), last-admin protection, enrollment with pinning and token reuse, server revocation, alert channels with real webhook delivery, and audit coverage. It cleans up everything it creates.
+The e2e suite has 217 checks (246 with `--k8s-mock-dir`). It covers authentication hardening (CSRF, origin checks, throttling, cookie flags), every Docker operation including terminal and log streams, rename and recreate (settings, networks and volumes kept), profiles, photos and sessions, the RBAC matrix, server scoping (by server and by tag, including uptime monitors), last-admin protection, enrollment with pinning and token reuse, server revocation, alert channels with real webhook delivery, and audit coverage. It cleans up everything it creates.
 
 ## Development
 
@@ -308,6 +310,11 @@ MONITORLAB_DATA_DIR=./dev-data MONITORLAB_LISTEN=127.0.0.1:8443 MONITORLAB_AGENT
 
 # web console with hot reload (proxies /api to the hub on :8443)
 cd web && npm install && npm run dev
+
+# ARM64 Linux agent / hub from an x86 machine
+rustup target add aarch64-unknown-linux-musl aarch64-unknown-linux-gnu && sudo apt install gcc-aarch64-linux-gnu
+CC_aarch64_unknown_linux_musl=aarch64-linux-gnu-gcc CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-gnu-gcc \
+  cargo build -p monitorlab-agent --release --target aarch64-unknown-linux-musl
 
 # Windows agent from Linux
 rustup target add x86_64-pc-windows-gnu && sudo apt install gcc-mingw-w64-x86-64

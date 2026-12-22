@@ -555,6 +555,11 @@ def main():
         check("metrics sample received", m and m["mem_total"] > 0 and isinstance(m["disks"], list), m)
         code, met = admin.get(f"/servers/{sid}/metrics?range=1h")
         check("history endpoint returns columnar series", code == 200 and "cpu" in met["series"] and len(met["ts"]) == len(met["series"]["cpu"]), met if code != 200 else "")
+        pk = met["series"].get("cpu_max", []) if code == 200 else []
+        check("history carries peak values for every range", len(pk) == len(met["ts"]) and all(p is None or (c is not None and p >= c) for p, c in zip(pk, met["series"]["cpu"])), pk[:5])
+        for rng in ("24h", "7d", "30d"):
+            code, mr = admin.get(f"/servers/{sid}/metrics?range={rng}")
+            check(f"peak series present for {rng}", code == 200 and "mem_pct_max" in mr["series"] and "net_rx_max" in mr["series"], code)
         for op in ["system_detail", "docker_containers", "docker_images", "docker_volumes", "docker_networks", "docker_disk_usage"]:
             code, d = admin.post(f"/servers/{sid}/rpc", {"op": op})
             check(f"rpc {op}", code == 200, (code, str(d)[:200]))

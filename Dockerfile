@@ -1,48 +1,80 @@
 # syntax=docker/dockerfile:1.7
-# MonitorLab hub image: web console + hub + bundled agents (Linux static musl, Windows x64).
+# MonitorLab hub image: web console + hub + bundled agents (Linux x86-64 and ARM64 static musl, Windows x64).
+# Multi-arch (amd64 + arm64): docker buildx build --platform linux/amd64,linux/arm64 -t monitorlab-hub .
 # Build:  docker build -t monitorlab-hub .
 # Behind a registry mirror: docker build --build-arg REGISTRY=mirror.gcr.io/library -t monitorlab-hub .
 ARG REGISTRY=docker.io/library
 
 # ---------------------------------------------------------------- web console
-FROM ${REGISTRY}/node:22-bookworm-slim AS web
+FROM --platform=$BUILDPLATFORM ${REGISTRY}/node:22-bookworm-slim AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-# ---------------------------------------------------------------- rust binaries
-FROM ${REGISTRY}/rust:1-bookworm AS build
-# Short commit SHA shown in the UI footer ("build abc1234"); set by CI.
+# ---------------------------------------------------------------- agents (built once, shipped in every image)
+# Linux x86-64 + ARM64 (static musl) and Windows x64. Cross compilers for the "other" CPU are installed so this
+# works on an x86 or an ARM build machine.
+FROM --platform=$BUILDPLATFORM ${REGISTRY}/rust:1-bookworm AS agents
 ARG GIT_SHA=""
 ENV MONITORLAB_BUILD=${GIT_SHA}
 RUN apt-get update \
  && apt-get install -y --no-install-recommends musl-tools gcc-mingw-w64-x86-64 \
+      gcc-aarch64-linux-gnu libc6-dev-arm64-cross gcc-x86-64-linux-gnu libc6-dev-amd64-cross \
  && rm -rf /var/lib/apt/lists/* \
- && rustup target add x86_64-unknown-linux-musl x86_64-pc-windows-gnu
+ && rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-gnu
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target,id=monitorlab-agents \
+    set -e; \
+    if [ "$(uname -m)" = "x86_64" ]; then \
+      export CC_aarch64_unknown_linux_musl=aarch64-linux-gnu-gcc CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-gnu-gcc; \
+    else \
+      export CC_x86_64_unknown_linux_musl=x86_64-linux-gnu-gcc CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=x86_64-linux-gnu-gcc; \
+    fi; \
+    cargo build --release --locked -p monitorlab-agent --target x86_64-unknown-linux-musl; \
+    cargo build --release --locked -p monitorlab-agent --target aarch64-unknown-linux-musl; \
+    cargo build --release --locked -p monitorlab-agent --target x86_64-pc-windows-gnu; \
+    mkdir -p /out/agents; \
+    cp target/x86_64-unknown-linux-musl/release/monitorlab-agent /out/agents/monitorlab-agent-linux-amd64; \
+    cp target/aarch64-unknown-linux-musl/release/monitorlab-agent /out/agents/monitorlab-agent-linux-arm64; \
+    cp target/x86_64-pc-windows-gnu/release/monitorlab-agent.exe /out/agents/monitorlab-agent-windows-amd64.exe
+
+# ---------------------------------------------------------------- hub (one build per target CPU, cross-compiled when needed)
+FROM --platform=$BUILDPLATFORM ${REGISTRY}/rust:1-bookworm AS hub
+ARG TARGETARCH
+ARG GIT_SHA=""
+ENV MONITORLAB_BUILD=${GIT_SHA}
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross gcc-x86-64-linux-gnu libc6-dev-amd64-cross \
+ && rm -rf /var/lib/apt/lists/* \
+ && rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY deploy ./deploy
 COPY --from=web /src/web/dist ./web/dist
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p monitorlab-hub \
- && cargo build --release --locked -p monitorlab-agent --target x86_64-unknown-linux-musl \
- && cargo build --release --locked -p monitorlab-agent --target x86_64-pc-windows-gnu \
- && mkdir -p /out/agents \
- && cp target/release/monitorlab-hub /out/monitorlab-hub \
- && cp target/x86_64-unknown-linux-musl/release/monitorlab-agent /out/agents/monitorlab-agent-linux-amd64 \
- && cp target/x86_64-pc-windows-gnu/release/monitorlab-agent.exe /out/agents/monitorlab-agent-windows-amd64.exe
+    --mount=type=cache,target=/src/target,id=monitorlab-hub-${TARGETARCH} \
+    set -e; \
+    case "$TARGETARCH" in arm64) T=aarch64-unknown-linux-gnu; X=aarch64-linux-gnu-gcc;; *) T=x86_64-unknown-linux-gnu; X=x86_64-linux-gnu-gcc;; esac; \
+    case "$(uname -m)" in aarch64) H=arm64;; *) H=amd64;; esac; \
+    if [ "$H" != "${TARGETARCH:-$H}" ]; then \
+      export CC_$(echo $T | tr - _)=$X CARGO_TARGET_$(echo $T | tr a-z- A-Z_)_LINKER=$X; \
+    fi; \
+    cargo build --release --locked -p monitorlab-hub --target "$T"; \
+    mkdir -p /out; cp "target/$T/release/monitorlab-hub" /out/monitorlab-hub
 
 # ---------------------------------------------------------------- runtime
 FROM ${REGISTRY}/debian:bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates tzdata \
  && rm -rf /var/lib/apt/lists/*
-COPY --from=build /out/monitorlab-hub /usr/local/bin/monitorlab-hub
-COPY --from=build /out/agents /opt/monitorlab/agents
+COPY --from=hub /out/monitorlab-hub /usr/local/bin/monitorlab-hub
+COPY --from=agents /out/agents /opt/monitorlab/agents
 # macOS agents are built by CI on a Mac runner and dropped into extra-agents/ (empty for local builds).
 COPY extra-agents/ /opt/monitorlab/agents/
 ENV MONITORLAB_DATA_DIR=/data \

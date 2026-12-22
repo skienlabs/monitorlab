@@ -232,6 +232,19 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE users ADD COLUMN tag_scope TEXT NULL;
     "#,
+    // v8: the 5-minute rollup keeps peaks, so 7d/30d charts can show the true highest value
+    r#"
+    ALTER TABLE metrics_5m ADD COLUMN cpu_max REAL;
+    ALTER TABLE metrics_5m ADD COLUMN mem_pct_max REAL;
+    ALTER TABLE metrics_5m ADD COLUMN net_rx_max REAL;
+    ALTER TABLE metrics_5m ADD COLUMN net_tx_max REAL;
+    ALTER TABLE metrics_5m ADD COLUMN disk_read_max REAL;
+    ALTER TABLE metrics_5m ADD COLUMN disk_write_max REAL;
+    ALTER TABLE metrics_5m ADD COLUMN mssql_cpu_max REAL;
+    ALTER TABLE metrics_5m ADD COLUMN mssql_mem_max INTEGER;
+    ALTER TABLE metrics_5m ADD COLUMN iis_cpu_max REAL;
+    ALTER TABLE metrics_5m ADD COLUMN iis_mem_max INTEGER;
+    "#,
 ];
 
 impl Db {

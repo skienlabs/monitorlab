@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { ChevronDown, CalendarClock, BellRing, Wrench, ChevronRight, Cog, Layers3, ScrollText, Globe, HardDrive, Layers, Network, RefreshCw, Sparkles, Activity, Cpu, SquareTerminal } from "lucide-react";
+import { ChevronDown, CalendarClock, BellRing, Wrench, ChevronRight, Cog, Layers3, ScrollText, HardDrive, Layers, Network, RefreshCw, Sparkles, Activity, Cpu, SquareTerminal } from "lucide-react";
 import { api, openStream, rpc } from "../api";
 import { useAuth } from "../auth";
 import type { Metrics, Server } from "../types";
@@ -30,7 +30,7 @@ interface MetricsResp {
 }
 
 /** A chart card that can be folded away; the choice is remembered per title. */
-export function ChartCard({ title, now, accent, children, defaultOpen = true }: { title: string; now?: ReactNode; accent?: string; children: ReactNode; defaultOpen?: boolean }) {
+export function ChartCard({ title, now, peak, accent, children, defaultOpen = true }: { title: string; now?: ReactNode; peak?: ReactNode; accent?: string; children: ReactNode; defaultOpen?: boolean }) {
   const key = `ml.chart.${title}`;
   const [open, setOpen] = useState<boolean>(() => {
     try {
@@ -50,6 +50,7 @@ export function ChartCard({ title, now, accent, children, defaultOpen = true }: 
       <button type="button" className="chart-head chart-toggle" onClick={toggle} aria-expanded={open}>
         <ChevronDown size={18} className="chev" />
         <h3>{title}</h3>
+        {peak != null && <div className="peak" title="Highest value in the selected range">{peak}</div>}
         {now != null && <div className="now">{now}</div>}
       </button>
       {open && children}
@@ -121,12 +122,29 @@ function OverviewTab({ s }: { s: Server }) {
     const outTs = [...hts.slice(cut), ...add.map((x) => x.ts / 1000)];
     const out: Record<string, (number | null)[]> = {};
     for (const k of new Set([...Object.keys(hser), ...Object.keys(LIVE_KEYS)])) {
-      const f = LIVE_KEYS[k];
+      const f = LIVE_KEYS[k] ?? LIVE_KEYS[k.replace(/_max$/, "")];
       out[k] = [...(hser[k] ?? new Array(hts.length).fill(null)).slice(cut), ...add.map((x) => (f ? f(x) : null))];
     }
     return { ts: outTs, ser: out };
   }, [data, live, range]);
   const col = (k: string) => ser[k] ?? [];
+  /** Highest sample in the selected range, with the moment it happened. */
+  const peakOf = (key: string | string[], fmt: (v: number) => string, labels?: string[]): ReactNode => {
+    const keys = Array.isArray(key) ? key : [key];
+    const day = range === "15m" || range === "1h" || range === "6h" || range === "24h";
+    const parts = keys.map((k, n) => {
+      const mx = col(`${k}_max`);
+      const a = mx.length ? mx : col(k);
+      let bi = -1;
+      for (let i = 0; i < a.length; i++) if (a[i] != null && (bi < 0 || (a[i] as number) > (a[bi] as number))) bi = i;
+      if (bi < 0) return null;
+      const d = new Date(ts[bi] * 1000);
+      const when = day ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : d.toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+      return <span key={k}>{labels?.[n] ?? ""}<b>{fmt(a[bi] as number)}</b> <small>{when}</small></span>;
+    });
+    if (parts.every((x) => x == null)) return undefined;
+    return <>peak {parts}</>;
+  };
   const hasMssql = !!m?.mssql;
   const hasIis = !!m?.iis;
 
@@ -186,23 +204,23 @@ function OverviewTab({ s }: { s: Server }) {
       </div>
 
       <div className="grid grid-2 chart-grid">
-        <ChartCard title="CPU usage" accent="cpu" now={pct(m?.cpu)}>
+        <ChartCard title="CPU usage" accent="cpu" peak={peakOf("cpu", pctFmt)} now={pct(m?.cpu)}>
           <TimeChart ts={ts} series={[{ label: "CPU", values: col("cpu"), color: "--accent-cpu" }]} fmt={pctFmt} yMax={100} />
         </ChartCard>
-        <ChartCard title="Memory usage" accent="mem" now={m ? pct(ratio(m.mem_used, m.mem_total)) : "—"}>
+        <ChartCard title="Memory usage" accent="mem" peak={peakOf("mem_pct", pctFmt)} now={m ? pct(ratio(m.mem_used, m.mem_total)) : "—"}>
           <TimeChart ts={ts} series={[{ label: "Memory", values: col("mem_pct"), color: "--accent-mem", detail: col("mem_used").map((v) => (v == null ? null : bytes(v))) }]} fmt={pctFmt} yMax={100} />
         </ChartCard>
         {hasMssql && (
           <>
-            <ChartCard title="SQL Server CPU" accent="sql" now={pct(m?.mssql?.instances.reduce((a, i) => a + i.cpu, 0))}>
+            <ChartCard title="SQL Server CPU" accent="sql" peak={peakOf("mssql_cpu", pctFmt)} now={pct(m?.mssql?.instances.reduce((a, i) => a + i.cpu, 0))}>
               <TimeChart ts={ts} series={[{ label: "SQL Server", values: col("mssql_cpu"), color: "--accent-sql" }]} fmt={pctFmt} yMax={100} />
             </ChartCard>
-            <ChartCard title="SQL Server memory" accent="sql" now={bytes(m?.mssql?.instances.reduce((a, i) => a + i.mem, 0))}>
+            <ChartCard title="SQL Server memory" accent="sql" peak={peakOf("mssql_mem", bytesFmt)} now={bytes(m?.mssql?.instances.reduce((a, i) => a + i.mem, 0))}>
               <TimeChart ts={ts} series={[{ label: "SQL Server", values: col("mssql_mem"), color: "--accent-sql" }]} fmt={bytesFmt} minTop={1048576} />
             </ChartCard>
           </>
         )}
-        <ChartCard title="Network throughput" accent="net" defaultOpen={false} now={<span style={{ fontSize: 15 }}>↓ {rate(m?.net_rx_bps)} · ↑ {rate(m?.net_tx_bps)}</span>}>
+        <ChartCard title="Network throughput" accent="net" defaultOpen={false} peak={peakOf(["net_rx", "net_tx"], rateFmt, ["↓ ", "↑ "])} now={<span style={{ fontSize: 15 }}>↓ {rate(m?.net_rx_bps)} · ↑ {rate(m?.net_tx_bps)}</span>}>
           <TimeChart
             ts={ts}
             series={[
@@ -213,7 +231,7 @@ function OverviewTab({ s }: { s: Server }) {
             minTop={1024}
           />
         </ChartCard>
-        <ChartCard title="Disk I/O" accent="disk" defaultOpen={false} now={<span style={{ fontSize: 15 }}>R {rate(m?.disk_read_bps)} · W {rate(m?.disk_write_bps)}</span>}>
+        <ChartCard title="Disk I/O" accent="disk" defaultOpen={false} peak={peakOf(["disk_read", "disk_write"], rateFmt, ["R ", "W "])} now={<span style={{ fontSize: 15 }}>R {rate(m?.disk_read_bps)} · W {rate(m?.disk_write_bps)}</span>}>
           <TimeChart
             ts={ts}
             series={[
@@ -226,10 +244,10 @@ function OverviewTab({ s }: { s: Server }) {
         </ChartCard>
         {hasIis && (
           <>
-            <ChartCard title="IIS worker CPU" accent="docker" defaultOpen={false} now={pct(m?.iis?.worker_cpu)}>
+            <ChartCard title="IIS worker CPU" accent="docker" defaultOpen={false} peak={peakOf("iis_cpu", pctFmt)} now={pct(m?.iis?.worker_cpu)}>
               <TimeChart ts={ts} series={[{ label: "w3wp", values: col("iis_cpu"), color: "--accent-docker" }]} fmt={pctFmt} yMax={100} />
             </ChartCard>
-            <ChartCard title="IIS worker memory" accent="docker" defaultOpen={false} now={bytes(m?.iis?.worker_mem)}>
+            <ChartCard title="IIS worker memory" accent="docker" defaultOpen={false} peak={peakOf("iis_mem", bytesFmt)} now={bytes(m?.iis?.worker_mem)}>
               <TimeChart ts={ts} series={[{ label: "w3wp", values: col("iis_mem"), color: "--accent-docker" }]} fmt={bytesFmt} minTop={1048576} />
             </ChartCard>
           </>
@@ -409,7 +427,7 @@ export function ServerPage() {
       { key: "shell", label: s?.hello?.os === "windows" ? "PowerShell" : "Shell", icon: s?.hello?.os === "windows" ? <BrandIcon brand="powershell" size={17} /> : <SquareTerminal size={17} />, show: !!caps?.host_shell && can("shell.host") },
       { key: "postgres", label: "PostgreSQL", icon: <BrandIcon brand="postgresql" size={17} />, show: !!caps?.postgres && can("postgres.view") },
       { key: "mssql", label: "SQL Server", icon: <BrandIcon brand="sqlserver" size={17} />, show: !!caps?.mssql && can("mssql.view") },
-      { key: "iis", label: "IIS", icon: <Globe size={17} />, show: !!caps?.iis && can("iis.view") },
+      { key: "iis", label: "IIS", icon: <BrandIcon brand="iis" size={19} />, show: !!caps?.iis && can("iis.view") },
     ];
     return t.filter((x) => x.show);
   }, [s, can]);
