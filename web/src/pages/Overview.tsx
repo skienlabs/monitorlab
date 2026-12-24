@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { CircleCheck, CloudOff, Plus, ServerCog, ServerOff, TriangleAlert } from "lucide-react";
+import { Plus, ServerCog, ServerOff, TriangleAlert } from "lucide-react";
+import { api } from "../api";
 import { useServers } from "../servers";
 import { Layers } from "lucide-react";
 import { useAuth } from "../auth";
-import { ErrorBanner, Loading, SearchBox, Seg, StatusChip } from "../components/ui";
+import { ErrorBanner, Loading, SearchBox, Seg, StatusChip, usePoll } from "../components/ui";
+import { Gauge, Spark } from "../components/Gauge";
 import { OsIcon, BrandIcon } from "../components/OsIcon";
 import { ago, duration, pct, ratio } from "../format";
 import type { Server, Tag } from "../types";
@@ -12,20 +14,11 @@ import { TagChip } from "../components/Tag";
 
 type Filter = "all" | "issues" | "linux" | "windows";
 
-/** A circular gauge with the value in the middle; the colour follows the thresholds. */
-function Ring({ value, label, warn, crit, accent }: { value: number; label: string; warn: number; crit: number; accent: string }) {
-  const v = Math.max(0, Math.min(100, value));
-  const r = 19;
-  const c = 2 * Math.PI * r;
-  const tone = v >= crit ? "crit" : v >= warn ? "warn" : "ok";
+function Dial({ value, label, warn, crit, accent }: { value: number; label: string; warn: number; crit: number; accent: string }) {
   return (
-    <div className={`ring ${tone} a-${accent}`} title={`${label} ${pct(value)}`}>
-      <svg viewBox="0 0 48 48" width="52" height="52" aria-hidden>
-        <circle cx="24" cy="24" r={r} className="track" />
-        <circle cx="24" cy="24" r={r} className="arc" strokeDasharray={`${(v / 100) * c} ${c}`} transform="rotate(-90 24 24)" />
-      </svg>
-      <span className="num tnum">{Math.round(v)}</span>
-      <span className="lab">{label}</span>
+    <div className="dial" data-accent={accent} title={`${label} ${pct(value, 1)}`}>
+      <Gauge value={value} warn={warn} crit={crit} />
+      <span className="cap">{label}</span>
     </div>
   );
 }
@@ -45,12 +38,13 @@ function DiskRing({ s }: { s: Server }) {
     const t = window.setInterval(() => setPos((p) => (p + 1) % order.length), 1300);
     return () => window.clearInterval(t);
   }, [hover, order.length]);
-  if (disks.length === 0) return <Ring value={0} label="Disk" accent="disk" warn={85} crit={95} />;
+  if (disks.length === 0) return <Dial value={0} label="Disk" accent="net" warn={85} crit={95} />;
   const d = disks[order[Math.min(pos, order.length - 1)]];
   const short = d.mount.length > 7 ? "…" + d.mount.slice(-6) : d.mount;
   return (
-    <div className="disk-ring" onMouseEnter={() => setHover(true)} onMouseLeave={() => { setHover(false); setPos(0); }} title={disks.map((x) => `${x.mount} ${pct(ratio(x.used, x.total))}`).join("\n")}>
-      <Ring key={d.mount} value={ratio(d.used, d.total)} label={short} accent="disk" warn={85} crit={95} />
+    <div className="dial disk" data-accent="net" onMouseEnter={() => setHover(true)} onMouseLeave={() => { setHover(false); setPos(0); }} title={disks.map((x) => `${x.mount} ${pct(ratio(x.used, x.total))}`).join("\n")}>
+      <Gauge key={d.mount} value={ratio(d.used, d.total)} warn={85} crit={95} />
+      <span className="cap">{short}</span>
       {order.length > 1 && (
         <span className="disk-dots" aria-hidden>
           {order.map((_, i) => <i key={i} className={i === pos ? "on" : ""} />)}
@@ -71,7 +65,12 @@ function osTone(s: Server) {
   return "os-linux";
 }
 
-function ServerCard({ s, tags }: { s: Server; tags: Tag[] }) {
+interface Trace {
+  cpu: (number | null)[];
+  mem: (number | null)[];
+}
+
+function ServerCard({ s, tags, trace }: { s: Server; tags: Tag[]; trace?: Trace }) {
   const m = s.latest;
   const mem = m ? ratio(m.mem_used, m.mem_total) : 0;
   const caps = s.hello?.capabilities;
@@ -89,7 +88,7 @@ function ServerCard({ s, tags }: { s: Server; tags: Tag[] }) {
           <div className="srv-name ellipsis" title={s.name}>{s.name}</div>
           <div className="small muted ellipsis">
             {s.hello ? s.hello.os_name : s.token_pending ? "Waiting for the agent to enroll" : "Not enrolled"}
-            {s.is_local && " · hub host"}
+            {s.is_local && ", hub host"}
           </div>
         </div>
         {s.status !== "ok" && <StatusChip status={s.status} />}
@@ -104,11 +103,19 @@ function ServerCard({ s, tags }: { s: Server; tags: Tag[] }) {
       )}
 
       {s.online && m ? (
-        <div className="rings">
-          <Ring value={m.cpu} label="CPU" accent="cpu" warn={85} crit={95} />
-          <Ring value={mem} label="RAM" accent="mem" warn={90} crit={95} />
-          <DiskRing s={s} />
-        </div>
+        <>
+          <div className="dials">
+            <Dial value={m.cpu} label="CPU" accent="cpu" warn={85} crit={95} />
+            <Dial value={mem} label="Memory" accent="mem" warn={90} crit={95} />
+            <DiskRing s={s} />
+          </div>
+          {trace && (
+            <div className="traces" aria-hidden>
+              <div><div className="cap"><span>CPU, last hour</span></div><Spark values={trace.cpu} color="var(--accent-cpu)" max={100} height={24} /></div>
+              <div><div className="cap"><span>Memory</span></div><Spark values={trace.mem} color="var(--accent-mem)" max={100} height={24} /></div>
+            </div>
+          )}
+        </>
       ) : (
         <div className="small muted srv-idle">{s.enrolled ? `Last seen ${ago(s.last_seen_at)}` : "Install the agent from Servers & agents to start monitoring."}</div>
       )}
@@ -142,6 +149,7 @@ function ServerCard({ s, tags }: { s: Server; tags: Tag[] }) {
 export function Overview() {
   const { servers, error, reload, tags } = useServers();
   const { can } = useAuth();
+  const { data: sparks } = usePoll(() => api<Record<string, Trace>>("/server-sparks"), [], 60_000);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [tagSel, setTagSel] = useState<number | null>(null);
@@ -190,7 +198,6 @@ export function Overview() {
       <div className="page-head">
         <div className="grow">
           <h1>Overview</h1>
-          <div className="sub">All monitored servers, refreshed every 5 seconds</div>
         </div>
         {can("servers.manage") && (
           <Link to="/admin/servers?add=1" className="btn filled">
@@ -200,29 +207,34 @@ export function Overview() {
       </div>
       {error && <ErrorBanner error={error} onRetry={reload} />}
 
-      <div className="fleet">
-        <div className="fleet-donut">
-          <svg viewBox="0 0 84 84" width="96" height="96" aria-hidden>
-            <circle cx="42" cy="42" r="34" className="seg-bg" />
-            {(() => {
-              const c = 2 * Math.PI * 34;
-              const tot = Math.max(1, counts.total);
-              let off = 0;
-              return [["g", counts.ok], ["w", counts.warn], ["o", counts.offline]].map(([k, n]) => {
-                const len = ((n as number) / tot) * c;
-                const el = (n as number) > 0 ? <circle key={k as string} cx="42" cy="42" r="34" className={`seg ${k}`} strokeDasharray={`${Math.max(0, len - 3)} ${c}`} strokeDashoffset={-off} transform="rotate(-90 42 42)" /> : null;
-                off += len;
-                return el;
-              });
-            })()}
-          </svg>
-          <div className="mid"><b className="tnum">{counts.total}</b><span>servers</span></div>
+      <div className="fleet band">
+        <div className="fleet-main">
+          <div className="fleet-donut">
+            <svg viewBox="0 0 84 84" width="76" height="76" aria-hidden>
+              <circle cx="42" cy="42" r="34" className="seg-bg" />
+              {(() => {
+                const c = 2 * Math.PI * 34;
+                const tot = Math.max(1, counts.total);
+                const parts = ([["g", counts.ok], ["w", counts.warn], ["o", counts.offline]] as [string, number][]).filter((x) => x[1] > 0);
+                let off = 0;
+                return parts.map(([k, n]) => {
+                  const len = (n / tot) * c;
+                  const el = <circle key={k} cx="42" cy="42" r="34" className={`seg ${k}`} strokeDasharray={`${Math.max(1, len - (parts.length > 1 ? 3 : 0))} ${c}`} strokeDashoffset={-off} transform="rotate(-90 42 42)" />;
+                  off += len;
+                  return el;
+                });
+              })()}
+            </svg>
+            <div className="mid"><b className="tnum">{counts.total}</b></div>
+          </div>
+          <div>
+            <div style={{ fontWeight: 600 }}>{counts.total === 1 ? "server" : "servers"}</div>
+            <div className="small muted">{counts.warn + counts.offline === 0 ? "all healthy" : `${counts.warn + counts.offline} not healthy`}</div>
+          </div>
         </div>
-        <div className="fleet-tiles">
-          <div className="ftile good"><span className="ic"><CircleCheck size={20} /></span><b className="tnum">{counts.ok}</b><span>healthy</span></div>
-          <div className={`ftile ${counts.warn ? "warn" : "idle"}`}><span className="ic"><TriangleAlert size={20} /></span><b className="tnum">{counts.warn}</b><span>need attention</span></div>
-          <div className={`ftile ${counts.offline ? "off" : "idle"}`}><span className="ic"><CloudOff size={20} /></span><b className="tnum">{counts.offline}</b><span>offline / pending</span></div>
-        </div>
+        {([["good", counts.ok, "healthy"], ["warn", counts.warn, "need attention"], ["off", counts.offline, "offline or pending"]] as [string, number, string][]).map(([k, n, l]) => (
+          <div key={k} className={`ftile ${k} ${n ? "" : "zero"}`}><b>{n}</b><span><i />{l}</span></div>
+        ))}
       </div>
 
       <div className="row wrap filter-bar" style={{ marginBottom: 14, gap: 12 }}>
@@ -278,7 +290,7 @@ export function Overview() {
             )}
             <div className="server-grid">
               {sec.items.map((s) => (
-                <ServerCard key={s.id} s={s} tags={sec.tag ? tags.filter((t) => t.id !== sec.tag!.id) : tags} />
+                <ServerCard key={s.id} s={s} trace={sparks?.[s.id]} tags={sec.tag ? tags.filter((t) => t.id !== sec.tag!.id) : tags} />
               ))}
             </div>
           </section>

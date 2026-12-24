@@ -245,6 +245,21 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE metrics_5m ADD COLUMN iis_cpu_max REAL;
     ALTER TABLE metrics_5m ADD COLUMN iis_mem_max INTEGER;
     "#,
+    // v9: Kubernetes change timeline (the cluster itself forgets events after an hour)
+    r#"
+    CREATE TABLE k8s_changes (
+        id INTEGER PRIMARY KEY,
+        agent_id TEXT NOT NULL,
+        ts INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        namespace TEXT NOT NULL,
+        object TEXT NOT NULL,
+        name TEXT NOT NULL,
+        title TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX k8s_changes_ts ON k8s_changes(agent_id, ts);
+    "#,
 ];
 
 impl Db {

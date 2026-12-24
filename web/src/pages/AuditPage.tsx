@@ -49,6 +49,51 @@ const LABELS: Record<string, string> = {
   docker_prune: "Docker cleanup",
   iis_site_action: "IIS site action",
   iis_app_pool_action: "IIS pool action",
+  monitor_created: "Added monitor",
+  monitor_updated: "Edited monitor",
+  monitor_deleted: "Deleted monitor",
+  alert_acknowledged: "Acknowledged alert",
+  alert_rules_changed: "Changed alert rules",
+  alert_rules_updated: "Changed alert rules",
+  maintenance_ended: "Ended maintenance",
+  channel_created: "Added alert channel",
+  channel_updated: "Edited alert channel",
+  channel_deleted: "Deleted alert channel",
+  smtp_updated: "Changed mail server",
+  settings_changed: "Changed settings",
+  branding_updated: "Changed branding",
+  profile_updated: "Edited profile",
+  profile_photo_changed: "Changed photo",
+  profile_photo_removed: "Removed photo",
+  session_revoked: "Signed out a session",
+  sessions_revoked: "Signed out all sessions",
+  docker_container_create: "Created container",
+  docker_container_recreate: "Recreated container",
+  docker_container_rename: "Renamed container",
+  docker_image_pull: "Pulled image",
+  docker_volume_create: "Created volume",
+  docker_network_create: "Created network",
+  docker_stack_action: "Stack action",
+  k8s_apply: "Applied YAML",
+  k8s_delete: "Deleted from cluster",
+  k8s_object: "Viewed secret values",
+  k8s_pod_delete: "Deleted pod",
+  k8s_scale: "Scaled workload",
+  k8s_rollout_restart: "Restarted workload",
+  k8s_rollout_pause: "Paused or resumed rollout",
+  k8s_rollback: "Rolled back workload",
+  k8s_set_image: "Changed image",
+  k8s_node_cordon: "Cordoned or uncordoned node",
+  k8s_drain: "Drained node",
+  k8s_debug: "Added debug container",
+  k8s_cronjob_trigger: "Ran job now",
+  k8s_cronjob_suspend: "Suspended or resumed schedule",
+  helm_release: "Viewed Helm values",
+  helm_install: "Installed or upgraded chart",
+  helm_rollback: "Rolled back release",
+  helm_uninstall: "Uninstalled release",
+  sql_login: "Signed in to SQL Server",
+  sql_query: "Ran SQL",
 };
 
 function describe(e: Entry) {
@@ -57,7 +102,7 @@ function describe(e: Entry) {
     const d = JSON.parse(e.detail.split(" — error:")[0]);
     const parts = [d.action, d.target, d.name, d.id].filter(Boolean).map(String);
     const err = e.detail.includes(" — error:") ? ` (error: ${e.detail.split(" — error:")[1].trim()})` : "";
-    return parts.join(" · ") + err;
+    return parts.join(", ") + err;
   } catch {
     return e.detail;
   }

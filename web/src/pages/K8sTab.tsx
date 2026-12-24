@@ -1,8 +1,8 @@
 import { ReactNode, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
-  AlertTriangle, Boxes, CircleCheck, History, Play as PlayIcon, Cpu, FileText, Layers, MoreVertical, Network, Pause, Play, RotateCcw, Scale, Server as ServerIcon,
-  SquareTerminal, Trash2, Workflow, Lock, HardDrive as HardDriveIcon,
+  AlertTriangle, Boxes, CalendarClock, CircleCheck, Cpu, FileText, Folders, HardDrive as HardDriveIcon, HeartPulse, History, KeyRound, Layers, LayoutDashboard, Library, Lock, LogOut, MoreVertical, Network, Package,
+  Pause, Play, Play as PlayIcon, Plus, RefreshCw, RotateCcw, Ruler, Scale, ScrollText, Server as ServerIcon, SquareTerminal, Trash2, Waypoints, Workflow,
 } from "lucide-react";
 import { rpc } from "../api";
 import { useAuth } from "../auth";
@@ -11,6 +11,14 @@ import { Dialog, Empty, ErrorBanner, Loading, Menu, Meter, SearchBox, Seg, Spinn
 import { ago, bytes, plural } from "../format";
 import { Toolbar } from "./DockerTabs";
 import { UsageHistory } from "../components/UsageHistory";
+import { ObjectProvider, refOf, useObject } from "./k8s/object";
+import { ApplyDrawer } from "./k8s/Apply";
+import { Explorer } from "./k8s/Explorer";
+import { Health } from "./k8s/Health";
+import { Helm } from "./k8s/Helm";
+import { Sizing } from "./k8s/Sizing";
+import { Timeline } from "./k8s/Timeline";
+import { Topology } from "./k8s/Topology";
 
 // ------------------------------------------------------------------ types
 
@@ -120,7 +128,7 @@ interface KEvent {
   last: number;
 }
 
-const KIND_LABEL: Record<Workload["kind"], string> = { deployment: "Deployment", stateful_set: "StatefulSet", daemon_set: "DaemonSet" };
+export const KIND_LABEL: Record<Workload["kind"], string> = { deployment: "Deployment", stateful_set: "StatefulSet", daemon_set: "DaemonSet" };
 
 export const cores = (m: number | null | undefined) => (m == null ? "—" : m >= 1000 ? `${(m / 1000).toFixed(m >= 10000 ? 0 : 2)} cores` : `${Math.round(m)}m`);
 
@@ -132,74 +140,125 @@ export function PodStatus({ p }: { p: Pick<Pod, "status" | "failing" | "phase"> 
 export const podPath = (serverId: string, ns: string, name: string, tab?: string) =>
   `/servers/${serverId}/k8s/${encodeURIComponent(ns)}/${encodeURIComponent(name)}${tab ? `?tab=${tab}` : ""}`;
 
+export const workloadPath = (serverId: string, kind: string, ns: string, name: string) => `/servers/${serverId}/k8s-workloads/${kind}/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`;
+
 // ------------------------------------------------------------------ tab
 
-type Sub = "overview" | "namespaces" | "workloads" | "pods" | "jobs" | "network" | "storage" | "config" | "events";
-const SUBS: Sub[] = ["overview", "namespaces", "workloads", "pods", "jobs", "network", "storage", "config", "events"];
+type Sub = "overview" | "health" | "timeline" | "map" | "sizing" | "namespaces" | "workloads" | "pods" | "jobs" | "network" | "storage" | "config" | "helm" | "events" | "all";
+/** `v2`: needs an agent of version 1.4 or newer. `nons`: the namespace filter does not apply. */
+const NAV: { h: string; items: { k: Sub; label: string; icon: ReactNode; v2?: boolean; nons?: boolean }[] }[] = [
+  { h: "Cluster", items: [
+    { k: "overview", label: "Overview", icon: <LayoutDashboard size={16} />, nons: true },
+    { k: "health", label: "Health check", icon: <HeartPulse size={16} />, v2: true },
+    { k: "timeline", label: "Changes", icon: <History size={16} />, v2: true },
+    { k: "map", label: "Map", icon: <Waypoints size={16} />, v2: true },
+    { k: "sizing", label: "Sizing", icon: <Ruler size={16} />, v2: true },
+    { k: "namespaces", label: "Namespaces", icon: <Folders size={16} />, nons: true },
+    { k: "events", label: "Events", icon: <ScrollText size={16} /> },
+  ] },
+  { h: "Run", items: [
+    { k: "workloads", label: "Workloads", icon: <Workflow size={16} /> },
+    { k: "pods", label: "Pods", icon: <Boxes size={16} /> },
+    { k: "jobs", label: "Jobs", icon: <CalendarClock size={16} /> },
+    { k: "helm", label: "Helm", icon: <Package size={16} />, v2: true },
+  ] },
+  { h: "Resources", items: [
+    { k: "network", label: "Network", icon: <Network size={16} /> },
+    { k: "storage", label: "Storage", icon: <HardDriveIcon size={16} /> },
+    { k: "config", label: "Config and secrets", icon: <KeyRound size={16} /> },
+    { k: "all", label: "All resources", icon: <Library size={16} />, v2: true },
+  ] },
+];
+const ITEMS = NAV.flatMap((g) => g.items);
 
 export function KubernetesTab({ s }: { s: Server }) {
+  return <ObjectProvider serverId={s.id}><Tab s={s} /></ObjectProvider>;
+}
+
+function Tab({ s }: { s: Server }) {
+  const { can } = useAuth();
   const [params, setParams] = useSearchParams();
-  const sub = (SUBS.includes((params.get("k") ?? "") as Sub) ? params.get("k") : params.get("k") === "services" ? "network" : "overview") as Sub;
+  const want = params.get("k") === "services" ? "network" : params.get("k");
+  const item = ITEMS.find((i) => i.k === want) ?? ITEMS[0];
+  const sub = item.k;
   const [ns, setNs] = useLocalStorage<string>(`monitorlab.k8s.ns.${s.id}`, "");
+  const [apply, setApply] = useState(false);
   const nss = usePoll(() => rpc<string[]>(s.id, { op: "k8s_namespaces" }), [s.id], 60_000);
+  const names = nss.data ?? [];
+  const v2 = (s.hello?.capabilities.k8s_level ?? 0) >= 2;
   const setSub = (k: Sub) => {
     const p = new URLSearchParams(params);
     p.set("k", k);
     p.delete("q");
+    p.delete("r");
     setParams(p, { replace: true });
   };
-
   if (!s.online) return <Empty icon={<Boxes size={26} />} title="Server is offline">Kubernetes information is live and needs the agent to be connected.</Empty>;
-
+  const failing = s.latest?.k8s?.pods_failing ?? 0;
   return (
-    <div>
-      <div className="row wrap" style={{ gap: 12, marginBottom: 16 }}>
-        <Seg
-          value={sub}
-          onChange={setSub}
-          options={[
-            { value: "overview", label: "Cluster" },
-            { value: "namespaces", label: "Namespaces" },
-            { value: "workloads", label: "Workloads" },
-            { value: "pods", label: "Pods" },
-            { value: "jobs", label: "Jobs" },
-            { value: "network", label: "Network" },
-            { value: "storage", label: "Storage" },
-            { value: "config", label: "Config" },
-            { value: "events", label: "Events" },
-          ]}
-        />
-        <span className="spacer" />
-        {sub !== "overview" && sub !== "namespaces" && (
-          <select className="select" style={{ height: 36, minWidth: 180, width: "auto" }} value={ns} onChange={(e) => setNs(e.target.value)} aria-label="Namespace">
-            <option value="">All namespaces</option>
-            {(nss.data ?? []).map((n) => (
-              <option key={n} value={n}>{n}</option>
+    <div className="split">
+      <nav className="rail" aria-label="Kubernetes">
+        {NAV.map((g) => (
+          <div key={g.h} style={{ display: "contents" }}>
+            <div className="rail-h">{g.h}</div>
+            {g.items.map((i) => (
+              <button key={i.k} className={sub === i.k ? "on" : ""} aria-current={sub === i.k ? "page" : undefined} onClick={() => setSub(i.k)}>
+                {i.icon} {i.label}
+                {i.k === "pods" && s.latest?.k8s && <span className={`cnt ${failing ? "crit" : ""}`} title={failing ? `${failing} failing` : undefined}>{failing || s.latest.k8s.pods}</span>}
+              </button>
             ))}
+          </div>
+        ))}
+      </nav>
+      <div style={{ minWidth: 0 }}>
+        <div className="row wrap" style={{ gap: 10, marginBottom: 12 }}>
+          <select className="select rail-select" style={{ flex: "1 1 180px", width: "auto" }} value={sub} onChange={(e) => setSub(e.target.value as Sub)} aria-label="Section">
+            {NAV.map((g) => <optgroup key={g.h} label={g.h}>{g.items.map((i) => <option key={i.k} value={i.k}>{i.label}</option>)}</optgroup>)}
           </select>
+          <h2 className="grow k8s-h">{item.label}</h2>
+          {!item.nons && (
+            <select className="select" style={{ width: "auto", minWidth: 180 }} value={ns} onChange={(e) => setNs(e.target.value)} aria-label="Namespace">
+              <option value="">All namespaces</option>
+              {names.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          )}
+          {v2 && can("k8s.edit") && <button className="btn sm filled" style={{ height: 36 }} onClick={() => setApply(true)}><Plus size={16} /> Apply YAML</button>}
+        </div>
+        {item.v2 && !v2 ? (
+          <Empty icon={<RefreshCw size={26} />} title="The agent on this server needs an update">{item.label} works with agent 1.4 or newer; this one is {s.hello?.agent_version}. {can("servers.manage") ? <Link to="/admin/servers">Update it under Servers & agents</Link> : "Ask an administrator to update it."}</Empty>
+        ) : (
+          <>
+            {sub === "overview" && <ClusterOverview s={s} onPods={() => setSub("pods")} onWorkloads={() => setSub("workloads")} onHealth={() => setSub("health")} v2={v2} />}
+            {sub === "health" && <Health s={s} ns={ns} />}
+            {sub === "timeline" && <Timeline serverId={s.id} ns={ns} />}
+            {sub === "map" && <Topology s={s} ns={ns} onNs={setNs} namespaces={names} />}
+            {sub === "sizing" && <Sizing s={s} ns={ns} />}
+            {sub === "workloads" && <Workloads s={s} ns={ns} v2={v2} />}
+            {sub === "pods" && <Pods key={params.get("q") ?? ""} s={s} ns={ns} />}
+            {sub === "network" && (
+              <div className="col" style={{ gap: 12 }}>
+                <Ingresses s={s} ns={ns} />
+                <Services s={s} ns={ns} />
+              </div>
+            )}
+            {sub === "namespaces" && <Namespaces s={s} onOpen={(n) => { setNs(n); setSub("pods"); }} />}
+            {sub === "jobs" && <Jobs s={s} ns={ns} v2={v2} />}
+            {sub === "storage" && <Storage s={s} ns={ns} v2={v2} />}
+            {sub === "config" && <ConfigRes s={s} ns={ns} />}
+            {sub === "events" && <Events s={s} ns={ns} />}
+            {sub === "helm" && <Helm s={s} ns={ns} namespaces={names} />}
+            {sub === "all" && <Explorer s={s} ns={ns} />}
+          </>
         )}
       </div>
-      {sub === "overview" && <ClusterOverview s={s} onPods={() => setSub("pods")} />}
-      {sub === "workloads" && <Workloads s={s} ns={ns} />}
-      {sub === "pods" && <Pods s={s} ns={ns} />}
-      {sub === "network" && (
-        <div className="col" style={{ gap: 16 }}>
-          <Ingresses s={s} ns={ns} />
-          <Services s={s} ns={ns} />
-        </div>
-      )}
-      {sub === "namespaces" && <Namespaces s={s} onOpen={(n) => { setNs(n); setSub("pods"); }} />}
-      {sub === "jobs" && <Jobs s={s} ns={ns} />}
-      {sub === "storage" && <Storage s={s} ns={ns} />}
-      {sub === "config" && <ConfigRes s={s} ns={ns} />}
-      {sub === "events" && <Events s={s} ns={ns} />}
+      {apply && <ApplyDrawer serverId={s.id} ns={ns} namespaces={names} onClose={() => setApply(false)} />}
     </div>
   );
 }
 
 // ------------------------------------------------------------------ cluster overview
 
-function ClusterOverview({ s, onPods }: { s: Server; onPods: () => void }) {
+function ClusterOverview({ s, onPods, onWorkloads, onHealth, v2 }: { s: Server; onPods: () => void; onWorkloads: () => void; onHealth: () => void; v2: boolean }) {
   const { can } = useAuth();
   const confirm = useConfirm();
   const { data, error, loading, reload } = usePoll(() => rpc<Overview>(s.id, { op: "k8s_overview" }), [s.id], 10_000);
@@ -215,40 +274,51 @@ function ClusterOverview({ s, onPods }: { s: Server; onPods: () => void }) {
       success: `${n.name} ${n.unschedulable ? "uncordoned" : "cordoned"}`,
     });
 
+  const drain = (n: K8sNode) =>
+    confirm({
+      title: `Drain node ${n.name}?`,
+      body: `No new pods are placed on it, and its ${plural(n.pods, "pod")} are moved to other nodes, respecting disruption budgets. Files kept only inside pods (emptyDir) are lost.${data.nodes.length === 1 ? " This is the only node, so the pods have nowhere to go: your applications stop until you uncordon it." : ""}`,
+      confirm: "Drain",
+      danger: true,
+      typeToConfirm: data.nodes.length === 1 ? n.name : undefined,
+      option: "Also remove pods that nothing recreates (they are lost)",
+      background: (force) => ({ serverId: s.id, label: `Drain ${n.name}`, steps: [{ op: "k8s_drain", name: n.name, force }] }),
+    });
+
   return (
-    <div className="col" style={{ gap: 16 }}>
-      <div className="grid grid-4">
-        <div className="card kpi" data-accent={sm.nodes_ready < sm.nodes ? "crit" : "cpu"}>
-          <div className="label"><ServerIcon size={16} /> Nodes</div>
-          <div className="value">{sm.nodes_ready}<span className="unit"> / {sm.nodes} ready</span></div>
-          <div className="foot">{data.distribution} {data.version}</div>
+    <div className="col" style={{ gap: 14 }}>
+      <div className="band band-4">
+        <div>
+          <div className="lb"><ServerIcon size={16} /> Nodes ready</div>
+          <div className="big" style={{ marginTop: 6, color: sm.nodes_ready < sm.nodes ? "var(--crit-text)" : undefined }}>{sm.nodes_ready}<small> of {sm.nodes}</small></div>
+          <div className="sub">{data.distribution} {data.version}</div>
         </div>
-        <div className="card kpi" data-accent={sm.pods_failing > 0 ? "crit" : "good"} style={{ cursor: "pointer" }} onClick={onPods}>
-          <div className="label"><Boxes size={16} /> Pods</div>
-          <div className="value">{sm.pods_running}<span className="unit"> / {sm.pods} running</span></div>
-          <div className="foot">{sm.pods_failing > 0 ? <span style={{ color: "var(--crit-text)" }}>{plural(sm.pods_failing, "pod")} failing</span> : "No failing pods"}</div>
-        </div>
-        <div className="card kpi" data-accent={sm.workloads_degraded > 0 ? "warn" : "mem"}>
-          <div className="label"><Workflow size={16} /> Workloads</div>
-          <div className="value">{sm.workloads}</div>
-          <div className="foot">{sm.workloads_degraded > 0 ? `${sm.workloads_degraded} not fully ready` : "All ready"}</div>
-        </div>
-        <div className="card kpi" data-accent="net">
-          <div className="label"><Network size={16} /> Services</div>
-          <div className="value">{data.services}</div>
-          <div className="foot">{plural(data.namespaces, "namespace")}</div>
+        <button className="cell" onClick={onPods}>
+          <div className="lb"><Boxes size={16} /> Pods running</div>
+          <div className="big" style={{ marginTop: 6 }}>{sm.pods_running}<small> of {sm.pods}</small></div>
+          <div className="sub">{sm.pods_failing > 0 ? <span style={{ color: "var(--crit-text)", fontWeight: 600 }}>{sm.pods_failing} failing</span> : "none failing"}</div>
+        </button>
+        <button className="cell" onClick={onWorkloads}>
+          <div className="lb"><Workflow size={16} /> Workloads</div>
+          <div className="big" style={{ marginTop: 6 }}>{sm.workloads}</div>
+          <div className="sub">{sm.workloads_degraded > 0 ? <span style={{ color: "var(--warn-text)", fontWeight: 600 }}>{sm.workloads_degraded} not fully ready</span> : "all ready"}</div>
+        </button>
+        <div>
+          <div className="lb"><Network size={16} /> Services</div>
+          <div className="big" style={{ marginTop: 6 }}>{data.services}</div>
+          <div className="sub">in {plural(data.namespaces, "namespace")}</div>
         </div>
       </div>
 
       {sm.failing.length > 0 && (
-        <div className="banner crit">
-          <div style={{ fontWeight: 600, marginBottom: 4 }}><AlertTriangle size={15} style={{ verticalAlign: "-2px" }} /> Failing pods</div>
+        <div className="banner crit" style={{ display: "block" }}>
+          <div className="row" style={{ marginBottom: 4 }}><b className="grow"><AlertTriangle size={15} style={{ verticalAlign: "-2px" }} /> Failing pods</b>{v2 && <button className="btn sm" onClick={onHealth}>See why</button>}</div>
           {sm.failing.map((f) => {
             const [ref, reason] = f.split(": ");
             const [ns, name] = ref.split("/");
             return (
               <div key={f} className="small">
-                <Link to={podPath(s.id, ns, name)} className="mono">{ref}</Link> — {reason}
+                <Link to={podPath(s.id, ns, name)} className="mono">{ref}</Link>: {reason}
               </div>
             );
           })}
@@ -277,11 +347,12 @@ function ClusterOverview({ s, onPods }: { s: Server; onPods: () => void }) {
                     {n.roles.map((r) => <span key={r} className="chip outline">{r}</span>)}
                     {n.problems.map((p) => <span key={p} className="chip crit">{p}</span>)}
                   </div>
-                  <div className="small faint" style={{ marginTop: 4 }}>{n.ip} · {n.version} · {n.os} · {n.runtime}</div>
+                  <div className="small faint" style={{ marginTop: 4 }}>{n.ip}, {n.os}, {n.arch}, {n.runtime.replace("://", " ")}</div>
                 </div>
                 {can("k8s.control") && (
                   <Menu trigger={<MoreVertical size={17} />}>
                     <button onClick={() => cordon(n)}>{n.unschedulable ? <Play size={17} /> : <Pause size={17} />} {n.unschedulable ? "Uncordon" : "Cordon"}</button>
+                    {v2 && <button className="danger" onClick={() => drain(n)}><LogOut size={17} /> Drain</button>}
                   </Menu>
                 )}
               </div>
@@ -303,7 +374,7 @@ function NodeBar({ icon, label, pct, text }: { icon: ReactNode; label: string; p
       <div className="row small" style={{ marginBottom: 4 }}>
         <span className="muted row" style={{ gap: 6 }}>{icon} {label}</span>
         <span className="spacer" />
-        <span className="tnum">{pct != null ? `${pct.toFixed(0)}% · ` : ""}{text}</span>
+        <span className="tnum">{text}{pct != null && <b style={{ marginLeft: 10 }}>{pct.toFixed(0)}%</b>}</span>
       </div>
       <Meter value={pct ?? 0} />
     </div>
@@ -312,7 +383,7 @@ function NodeBar({ icon, label, pct, text }: { icon: ReactNode; label: string; p
 
 // ------------------------------------------------------------------ workloads
 
-function Workloads({ s, ns }: { s: Server; ns: string }) {
+function Workloads({ s, ns, v2 }: { s: Server; ns: string; v2: boolean }) {
   const { can } = useAuth();
   const confirm = useConfirm();
   const nav = useNavigate();
@@ -360,9 +431,9 @@ function Workloads({ s, ns }: { s: Server; ns: string }) {
             </thead>
             <tbody>
               {S.rows.map((w) => (
-                <tr key={`${w.kind}/${w.namespace}/${w.name}`} style={{ cursor: "pointer" }} onClick={() => nav(`?tab=k8s&k=pods&q=${encodeURIComponent(w.name)}`)}>
+                <tr key={`${w.kind}/${w.namespace}/${w.name}`} style={{ cursor: "pointer" }} onClick={() => nav(v2 ? workloadPath(s.id, w.kind, w.namespace, w.name) : `?tab=k8s&k=pods&q=${encodeURIComponent(w.name)}`)}>
                   <td>
-                    <div style={{ fontWeight: 500 }}>{w.name}</div>
+                    {v2 ? <Link to={workloadPath(s.id, w.kind, w.namespace, w.name)} style={{ fontWeight: 550, color: "var(--text)" }} onClick={(e) => e.stopPropagation()}>{w.name}</Link> : <div style={{ fontWeight: 550 }}>{w.name}</div>}
                     <div className="small faint">{w.namespace}</div>
                   </td>
                   <td><span className="chip outline">{KIND_LABEL[w.kind]}</span></td>
@@ -390,7 +461,7 @@ function Workloads({ s, ns }: { s: Server; ns: string }) {
 )}</Sorted>
         )}
       </div>
-      {scaling && <ScaleDialog s={s} w={scaling} onClose={() => setScaling(null)} onDone={() => { setScaling(null); reload(); }} />}
+      {scaling && <ScaleDialog serverId={s.id} w={scaling} onClose={() => setScaling(null)} onDone={() => { setScaling(null); reload(); }} />}
       {hist && (
         <Dialog title={`${hist.namespace}/${hist.name} · all pods`} onClose={() => setHist(null)} wide>
           <UsageHistory serverId={s.id} kind="pod" group={`${hist.namespace}/${hist.name}`} />
@@ -400,7 +471,7 @@ function Workloads({ s, ns }: { s: Server; ns: string }) {
   );
 }
 
-function ScaleDialog({ s, w, onClose, onDone }: { s: Server; w: Workload; onClose: () => void; onDone: () => void }) {
+export function ScaleDialog({ serverId, w, onClose, onDone }: { serverId: string; w: Pick<Workload, "kind" | "namespace" | "name" | "desired" | "ready">; onClose: () => void; onDone: () => void }) {
   const [n, setN] = useState(String(w.desired));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -410,7 +481,7 @@ function ScaleDialog({ s, w, onClose, onDone }: { s: Server; w: Workload; onClos
   const save = async () => {
     setBusy(true);
     try {
-      await rpc(s.id, { op: "k8s_scale", kind: w.kind, namespace: w.namespace, name: w.name, replicas: v });
+      await rpc(serverId, { op: "k8s_scale", kind: w.kind, namespace: w.namespace, name: w.name, replicas: v });
       toast(`${w.name} scaled to ${v}`);
       onDone();
     } catch (e: any) {
@@ -505,7 +576,7 @@ function Pods({ s, ns }: { s: Server; ns: string }) {
                 <tr key={`${p.namespace}/${p.name}`} style={{ cursor: "pointer" }} onClick={() => nav(podPath(s.id, p.namespace, p.name))}>
                   <td style={{ maxWidth: 340 }}>
                     <Link to={podPath(s.id, p.namespace, p.name)} className="ellipsis" style={{ display: "block", fontWeight: 500, color: "var(--text)" }} onClick={(e) => e.stopPropagation()}>{p.name}</Link>
-                    <div className="small faint">{p.namespace}{p.owner ? ` · ${p.owner.kind}` : ""}</div>
+                    <div className="small faint">{p.namespace}{p.owner ? `, ${p.owner.kind}` : ""}</div>
                   </td>
                   <td><PodStatus p={p} />{p.oom_killed && <span className="chip crit" style={{ marginLeft: 4 }} title="A container was killed for using more memory than its limit">OOMKilled</span>}</td>
                   <td className="tnum small">{p.ready}</td>
@@ -515,7 +586,7 @@ function Pods({ s, ns }: { s: Server; ns: string }) {
                   </td>
                   <td className="num tnum small"><UsageCell used={data.metrics_available ? p.cpu : null} req={p.cpu_req} lim={p.cpu_lim} fmt={cores} /></td>
                   <td className="num tnum small"><UsageCell used={data.metrics_available ? p.mem : null} req={p.mem_req} lim={p.mem_lim} fmt={(v) => bytes(v)} /></td>
-                  <td className="small mono">{p.node}</td>
+                  <td className="small mono nowrap">{p.node}</td>
                   <td className="small muted nowrap">{ago(p.created)}</td>
                   <td className="actions" onClick={(e) => e.stopPropagation()}>
                     <div className="row" style={{ gap: 0, justifyContent: "flex-end" }}>
@@ -537,6 +608,7 @@ function Pods({ s, ns }: { s: Server; ns: string }) {
 // ------------------------------------------------------------------ services & events
 
 function Services({ s, ns }: { s: Server; ns: string }) {
+  const open = useObject();
   const [q, setQ] = useState("");
   const { data, error, loading, reload } = usePoll(() => rpc<Service[]>(s.id, { op: "k8s_services", namespace: ns || undefined }), [s.id, ns], 30_000);
   if (error && !data) return <ErrorBanner error={error} onRetry={reload} />;
@@ -556,8 +628,8 @@ function Services({ s, ns }: { s: Server; ns: string }) {
           </thead>
           <tbody>
             {S.rows.map((v) => (
-              <tr key={`${v.namespace}/${v.name}`}>
-                <td><div style={{ fontWeight: 500 }}>{v.name}</div><div className="small faint">{v.namespace}</div></td>
+              <tr key={`${v.namespace}/${v.name}`} style={{ cursor: "pointer" }} onClick={() => open(refOf("Service", v.namespace, v.name))}>
+                <td><div style={{ fontWeight: 550 }}>{v.name}</div><div className="small faint">{v.namespace}</div></td>
                 <td><span className={`chip ${v.type === "LoadBalancer" || v.type === "NodePort" ? "info" : "outline"}`}>{v.type}</span></td>
                 <td className="mono small">{v.cluster_ip}</td>
                 <td className="mono small">{v.external.join(", ") || "—"}</td>
@@ -626,7 +698,7 @@ export function UsageCell({ used, req, lim, fmt }: { used: number | null | undef
   const pct = ref ? (used / ref) * 100 : null;
   const cls = pct == null ? "" : pct >= 90 ? "crit" : pct >= 75 ? "warn" : "";
   return (
-    <div style={{ minWidth: 92 }} title={`request ${req ? fmt(req) : "none"} · limit ${lim ? fmt(lim) : "none"}`}>
+    <div style={{ minWidth: 92 }} title={`request ${req ? fmt(req) : "none"}, limit ${lim ? fmt(lim) : "none"}`}>
       <div>{fmt(used)}</div>
       {pct != null && (
         <>
@@ -706,7 +778,8 @@ function Namespaces({ s, onOpen }: { s: Server; onOpen: (ns: string) => void }) 
 
 // ------------------------------------------------------------------ jobs & cronjobs
 
-function Jobs({ s, ns }: { s: Server; ns: string }) {
+function Jobs({ s, ns, v2 }: { s: Server; ns: string; v2: boolean }) {
+  const open = useObject();
   const { can } = useAuth();
   const confirm = useConfirm();
   const cron = usePoll(() => rpc<any[]>(s.id, { op: "k8s_resources", resource: "cronjobs", namespace: ns || undefined }), [s.id, ns], 30_000);
@@ -738,6 +811,12 @@ function Jobs({ s, ns }: { s: Server; ns: string }) {
                         <PlayIcon size={15} /> Run now
                       </button>
                     )}
+                    {v2 && (
+                      <Menu trigger={<MoreVertical size={17} />}>
+                        {can("k8s.control") && <button onClick={() => rpc(s.id, { op: "k8s_cronjob_suspend", namespace: c.namespace, name: c.name, suspend: !c.suspended }).finally(cron.reload)}>{c.suspended ? <Play size={16} /> : <Pause size={16} />} {c.suspended ? "Resume schedule" : "Suspend schedule"}</button>}
+                        <button onClick={() => open(refOf("CronJob", c.namespace, c.name))}><FileText size={16} /> Open YAML</button>
+                      </Menu>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -753,8 +832,8 @@ function Jobs({ s, ns }: { s: Server; ns: string }) {
             <tbody>
               {[...jobs.data].sort((a, b) => b.created - a.created).map((j) => (
                 <tr key={`${j.namespace}/${j.name}`}>
-                  <td><Link to={`?tab=k8s&k=pods&q=${encodeURIComponent(j.name)}`} style={{ fontWeight: 500 }}>{j.name}</Link><div className="small faint">{j.namespace}{j.owner ? ` · from ${j.owner}` : ""}</div></td>
-                  <td><span className={`chip ${j.failing ? "crit" : j.status === "Complete" ? "good" : "warn"}`}>{j.status}</span></td>
+                  <td><Link to={`?tab=k8s&k=pods&q=${encodeURIComponent(j.name)}`} style={{ fontWeight: 500 }}>{j.name}</Link><div className="small faint">{j.namespace}{j.owner ? `, from ${j.owner}` : ""}</div></td>
+                  <td><span className={`chip ${j.failing || j.status === "FailureTarget" ? "crit" : j.status === "Complete" ? "good" : "warn"}`}>{j.status === "FailureTarget" ? "Failed" : j.status}</span></td>
                   <td className="tnum small">{j.completions}</td>
                   <td className="num tnum small">{j.failed}</td>
                   <td className="small">{dur(j.duration_ms)}</td>
@@ -772,6 +851,7 @@ function Jobs({ s, ns }: { s: Server; ns: string }) {
 // ------------------------------------------------------------------ ingress, storage, config
 
 function Ingresses({ s, ns }: { s: Server; ns: string }) {
+  const open = useObject();
   const { data, error, reload } = usePoll(() => rpc<any[]>(s.id, { op: "k8s_resources", resource: "ingresses", namespace: ns || undefined }), [s.id, ns], 30_000);
   if (error && !data) return <ErrorBanner error={error} onRetry={reload} />;
   if (!data) return <Loading />;
@@ -783,7 +863,7 @@ function Ingresses({ s, ns }: { s: Server; ns: string }) {
           <thead><tr><th>Name</th><th>Class</th><th>Rules</th><th>TLS</th><th>Address</th><th>Age</th></tr></thead>
           <tbody>
             {data.map((i) => (
-              <tr key={`${i.namespace}/${i.name}`}>
+              <tr key={`${i.namespace}/${i.name}`} style={{ cursor: "pointer" }} onClick={(e) => !(e.target as HTMLElement).closest("a") && open(refOf("Ingress", i.namespace, i.name))}>
                 <td><div style={{ fontWeight: 500 }}>{i.name}</div><div className="small faint">{i.namespace}</div></td>
                 <td className="small">{i.class || "—"}</td>
                 <td className="small mono">
@@ -805,23 +885,34 @@ function Ingresses({ s, ns }: { s: Server; ns: string }) {
   );
 }
 
-function Storage({ s, ns }: { s: Server; ns: string }) {
+function Storage({ s, ns, v2 }: { s: Server; ns: string; v2: boolean }) {
+  const open = useObject();
+  const use = usePoll(() => (v2 ? rpc<{ name: string; used: number; capacity: number; shared?: boolean }[]>(s.id, { op: "k8s_volumes" }) : Promise.resolve([])), [s.id, v2], 60_000);
   const { data, error, loading, reload } = usePoll(() => rpc<any[]>(s.id, { op: "k8s_resources", resource: "pvcs", namespace: ns || undefined }), [s.id, ns], 30_000);
   if (error && !data) return <ErrorBanner error={error} onRetry={reload} />;
   if (!data) return <Loading />;
   return (
     <div>
-      <Toolbar onRefresh={reload} loading={loading}><span className="small muted">Persistent volume claims</span></Toolbar>
+      <Toolbar onRefresh={reload} loading={loading}><span className="small muted">Volume claims</span></Toolbar>
       <div className="card table-wrap">
         {data.length === 0 ? <Empty icon={<HardDriveIcon size={26} />} title="No persistent volume claims" /> : (
           <table className="table">
-            <thead><tr><th>Claim</th><th>Status</th><th className="num">Capacity</th><th>Storage class</th><th>Access</th><th>Volume</th><th>Age</th></tr></thead>
+            <thead><tr><th>Claim</th><th>Status</th><th className="num">Requested</th><th style={{ minWidth: 170 }}>Used</th><th>Storage class</th><th>Access</th><th>Volume</th><th>Age</th></tr></thead>
             <tbody>
               {data.map((v) => (
-                <tr key={`${v.namespace}/${v.name}`}>
-                  <td><div style={{ fontWeight: 500 }}>{v.name}</div><div className="small faint">{v.namespace}</div></td>
+                <tr key={`${v.namespace}/${v.name}`} style={{ cursor: "pointer" }} onClick={() => open(refOf("PersistentVolumeClaim", v.namespace, v.name))}>
+                  <td><div style={{ fontWeight: 550 }}>{v.name}</div><div className="small faint">{v.namespace}</div></td>
                   <td><span className={`chip ${v.status === "Bound" ? "good" : v.status === "Pending" ? "warn" : "crit"}`}>{v.status}</span></td>
                   <td className="num tnum small">{bytes(v.capacity || v.requested)}</td>
+                  <td className="small">
+                    {(() => {
+                      const u = use.data?.find((x) => x.name === `${v.namespace}/${v.name}`);
+                      if (!u) return <span className="faint" title="Only volumes mounted by a running pod are measured">—</span>;
+                      const p = (u.used / u.capacity) * 100;
+                      if (u.shared) return <span className="muted">On the node's own disk, which is {p.toFixed(0)}% full</span>;
+                      return <><div className="row tnum"><span className="grow">{bytes(u.used)}</span><b>{p.toFixed(0)}%</b></div><Meter value={p} warn={85} crit={95} /></>;
+                    })()}
+                  </td>
                   <td className="small">{v.class || "—"}</td>
                   <td className="small">{(v.modes ?? []).join(", ")}</td>
                   <td className="small mono ellipsis" style={{ maxWidth: 220 }}>{v.volume || "—"}</td>
@@ -837,6 +928,7 @@ function Storage({ s, ns }: { s: Server; ns: string }) {
 }
 
 function ConfigRes({ s, ns }: { s: Server; ns: string }) {
+  const open = useObject();
   const [kind, setKind] = useState<"configmaps" | "secrets">("configmaps");
   const [q, setQ] = useState("");
   const { data, error, loading, reload } = usePoll(() => rpc<any[]>(s.id, { op: "k8s_resources", resource: kind, namespace: ns || undefined }), [s.id, ns, kind], 30_000);
@@ -853,8 +945,8 @@ function ConfigRes({ s, ns }: { s: Server; ns: string }) {
             <thead><tr><th>Name</th>{kind === "secrets" && <th>Type</th>}<th>Keys</th><th>Age</th></tr></thead>
             <tbody>
               {data.filter((c) => !n || c.name.toLowerCase().includes(n) || c.keys.some((k: string) => k.toLowerCase().includes(n))).map((c) => (
-                <tr key={`${c.namespace}/${c.name}`}>
-                  <td><div style={{ fontWeight: 500 }}>{c.name}</div><div className="small faint">{c.namespace}</div></td>
+                <tr key={`${c.namespace}/${c.name}`} style={{ cursor: "pointer" }} onClick={() => open(refOf(kind === "secrets" ? "Secret" : "ConfigMap", c.namespace, c.name))}>
+                  <td><div style={{ fontWeight: 550 }}>{c.name}</div><div className="small faint">{c.namespace}</div></td>
                   {kind === "secrets" && <td className="small mono">{c.type}</td>}
                   <td className="small">{c.keys.slice(0, 12).map((k: string) => <span key={k} className="chip outline mono" style={{ marginRight: 4, marginBottom: 2, fontSize: 11 }}>{k}</span>)}{c.keys.length > 12 && <span className="faint">+{c.keys.length - 12}</span>}</td>
                   <td className="small muted nowrap">{ago(c.created)}</td>
@@ -862,7 +954,7 @@ function ConfigRes({ s, ns }: { s: Server; ns: string }) {
               ))}
             </tbody>
           </table>
-          {kind === "secrets" && <div className="card-body small faint">Only key names are shown — secret values never leave the server.</div>}
+          {kind === "secrets" && <div className="card-body small faint">Only key names are listed. Values are shown one secret at a time, need their own permission, and every time is logged.</div>}
         </div>
       )}
     </div>

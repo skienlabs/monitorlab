@@ -63,6 +63,8 @@ pub struct Agent {
     docker: Option<DockerCtl>,
     collector: Arc<Mutex<Collector>>,
     mssql: Arc<Mssql>,
+    #[cfg(feature = "mssql-query")]
+    sql: crate::sql::SqlSessions,
     postgres: Arc<crate::postgres::Postgres>,
     iis: Arc<Iis>,
     kube: Option<Arc<crate::k8s::Kube>>,
@@ -101,6 +103,8 @@ impl Agent {
             tick_no: Default::default(),
             kube,
             kube_ok: Default::default(),
+            #[cfg(feature = "mssql-query")]
+            sql: Default::default(),
             mssql: Arc::new(Mssql::new(opts.mssql.clone(), opts.host_root.clone())),
             postgres: Arc::new(crate::postgres::Postgres::new(opts.postgres.clone())),
             iis: Arc::new(Iis::new(opts.iis_enabled)),
@@ -155,6 +159,8 @@ impl Agent {
                 schedule: schedule_ok,
                 host_shell: shell_ok,
                 restart: can_update,
+                k8s_level: 2,
+                sql_client: cfg!(feature = "mssql-query"),
             };
             let c = col.lock().unwrap_or_else(|e| e.into_inner());
             c.hello(caps, interval)
@@ -270,6 +276,7 @@ impl Agent {
             }
             if let (Some(k), true) = (&self.kube, self.kube_ok.load(std::sync::atomic::Ordering::Relaxed)) {
                 sample.k8s = k.summary().await;
+                sample.k8s_changes = k.take_changes();
                 if every(60) {
                     sample.pods = k.pod_usage().await.unwrap_or_default();
                 }
@@ -288,6 +295,10 @@ impl Agent {
 
     fn kube(&self) -> Result<&crate::k8s::Kube> {
         self.kube.as_deref().ok_or_else(|| anyhow!("Kubernetes was not found on this server"))
+    }
+
+    fn kube_arc(&self) -> Result<Arc<crate::k8s::Kube>> {
+        self.kube.clone().ok_or_else(|| anyhow!("Kubernetes was not found on this server"))
     }
 
     fn docker(&self) -> Result<&DockerCtl> {
@@ -341,6 +352,44 @@ impl Agent {
             Request::K8sNodeDetail { name } => self.kube()?.node_detail(&name).await,
             Request::K8sNamespaceUsage => self.kube()?.namespace_usage().await,
             Request::K8sCronJobTrigger { namespace, name } => self.kube()?.trigger_cronjob(&namespace, &name).await,
+            Request::K8sCronJobSuspend { namespace, name, suspend } => self.kube()?.cronjob_suspend(&namespace, &name, suspend).await,
+            Request::K8sApiResources => self.kube()?.api_resources().await,
+            Request::K8sList { group, version, resource, namespace, selector } => self.kube()?.table(&group, &version, &resource, namespace.as_deref(), selector.as_deref()).await,
+            Request::K8sObject { group, version, resource, namespace, name, reveal } => self.kube()?.object(&group, &version, &resource, namespace.as_deref(), &name, reveal).await,
+            Request::K8sApply { yaml, namespace, dry_run, replace, force } => self.kube()?.apply(&yaml, namespace.as_deref(), dry_run, replace, force).await,
+            Request::K8sDelete { group, version, resource, namespace, name, force } => self.kube()?.delete_object(&group, &version, &resource, namespace.as_deref(), &name, force).await,
+            Request::K8sRolloutHistory { kind, namespace, name } => self.kube()?.rollout_history(kind, &namespace, &name).await,
+            Request::K8sRollback { kind, namespace, name, revision } => self.kube()?.rollback(kind, &namespace, &name, revision).await,
+            Request::K8sRolloutPause { namespace, name, paused } => self.kube()?.rollout_pause(&namespace, &name, paused).await,
+            Request::K8sSetImage { kind, namespace, name, container, image } => self.kube()?.set_image(kind, &namespace, &name, &container, &image).await,
+            Request::K8sDrain { name, force } => self.kube()?.drain(&name, force).await,
+            Request::K8sHealth { namespace } => self.kube()?.health(namespace.as_deref()).await,
+            Request::K8sTopology { namespace } => self.kube()?.topology(&namespace).await,
+            Request::K8sVolumes => self.kube()?.volumes().await,
+            Request::K8sDebug { namespace, name, image, target } => self.kube()?.debug(&namespace, &name, &image, target.as_deref()).await,
+            #[cfg(feature = "mssql-query")]
+            Request::SqlLogin { host, port, instance, user, password } => self.sql.login(&host, port, instance, user, password, self.opts.host_root.as_deref()).await,
+            #[cfg(feature = "mssql-query")]
+            Request::SqlLogout { session } => self.sql.logout(&session).await,
+            #[cfg(feature = "mssql-query")]
+            Request::SqlDatabases { session } => self.sql.databases(&session).await,
+            #[cfg(feature = "mssql-query")]
+            Request::SqlObjects { session, database } => self.sql.objects(&session, &database).await,
+            #[cfg(feature = "mssql-query")]
+            Request::SqlObject { session, database, schema, name } => self.sql.object(&session, &database, &schema, &name).await,
+            #[cfg(feature = "mssql-query")]
+            Request::SqlQuery { session, database, sql, read_only, max_rows, timeout_secs } => self.sql.query(&session, &database, &sql, read_only, max_rows, timeout_secs).await,
+            #[cfg(feature = "mssql-query")]
+            Request::SqlActivity { session } => self.sql.activity(&session).await,
+            #[cfg(not(feature = "mssql-query"))]
+            Request::SqlLogin { .. } | Request::SqlLogout { .. } | Request::SqlDatabases { .. } | Request::SqlObjects { .. } | Request::SqlObject { .. } | Request::SqlQuery { .. } | Request::SqlActivity { .. } => {
+                bail!("this agent was built without SQL Server support")
+            }
+            Request::HelmReleases => self.kube()?.helm_releases().await,
+            Request::HelmRelease { namespace, name, revision, reveal } => self.kube()?.helm_release(&namespace, &name, revision, reveal).await,
+            Request::HelmRollback { namespace, name, revision } => self.kube()?.helm_rollback(&namespace, &name, revision).await,
+            Request::HelmUninstall { namespace, name } => self.kube()?.helm_uninstall(&namespace, &name).await,
+            Request::HelmInstall { namespace, name, chart, repo, version, values } => self.kube()?.helm_install(&namespace, &name, &chart, &repo, &version, &values).await,
             Request::ServicesList => self.services.list().await,
             Request::ScheduleList => crate::schedule::list(&self.services, self.opts.host_root.as_deref()).await,
             Request::ScheduleAction { name, action } => self.services.task_action(&name, action).await,
@@ -446,6 +495,7 @@ impl Agent {
             StreamRequest::K8sPodLogs { namespace, name, container, tail, since, follow, previous } => {
                 self.kube()?.stream_logs(&namespace, &name, container, tail, since, follow, previous, sid, out).await
             }
+            StreamRequest::K8sWorkloadLogs { workload, namespace, name, tail, since } => self.kube_arc()?.workload_logs(workload, &namespace, &name, tail, since, sid, out).await,
             StreamRequest::StackLogs { project, tail, since } => self.docker()?.stream_stack_logs(&project, tail, since, sid, out).await,
             #[cfg(target_os = "linux")]
             StreamRequest::SystemLogs { unit, log: _, priority, tail, since, follow, grep } => self.services.stream_logs(unit, priority, tail, since, follow, grep, sid, out).await,

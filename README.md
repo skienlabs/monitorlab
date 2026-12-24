@@ -10,6 +10,7 @@ It combines what you would otherwise run as Prometheus + Grafana + Dozzle + Port
 | **Linux servers** | CPU / memory / swap / load / disks / network / disk I/O · Docker containers (grouped by compose stack), live CPU/memory per container, live logs, terminal, live stats, start/stop/restart/pause/resume/kill/rename/recreate (with image pull)/delete, bulk actions on selected containers · images, volumes, networks · `docker system df` with one-click cleanup (dangling/unused images, stopped containers, unused volumes, networks, build cache) · SQL Server on Linux (service state, CPU/RAM, error log) |
 | **Kubernetes (k3s / k8s)** | Nodes (ready, cordon, CPU/memory/pods), deployments / stateful sets / daemon sets (rolling restart, scale), pods (status, restarts, CPU/memory, live logs incl. previous container, terminal, delete), services, warning events · alerts for not-ready nodes, failing pods and degraded workloads |
 | **Windows servers** | System metrics · IIS sites, bindings, app pools and worker processes (start/stop/restart site, recycle pool) · live W3C logs per site · SQL Server instances (service state, CPU/RAM, version, live ERRORLOG) |
+| **Databases** | SQL Server workbench (browse, query, activity), PostgreSQL sessions and health |
 | **Hub** | Web console, profiles with photo and session management, history charts (15 min → 30 days), alerting (email, Teams, Slack, webhooks), users, roles and per-server access, audit log, agent enrollment, TLS with certificate pinning |
 
 ## Architecture
@@ -128,6 +129,7 @@ The hub evaluates rules every 30 seconds for every server:
 | Disk (each volume) | warning ≥ 85 %, critical ≥ 95 % | warning / critical |
 | Agent offline | no contact for 2 minutes | critical |
 | Docker containers unhealthy / restart-looping | on | warning |
+| Kubernetes: node not ready, failing pods, degraded workloads, killed for memory, volume above 85 %, TLS certificate within 21 days of expiry | on | warning / critical |
 | SQL Server instance stopped | on | critical |
 | IIS site or application pool stopped | on | warning |
 
@@ -157,8 +159,11 @@ Permissions (each agent request maps to exactly one, enforced on the hub):
 | `containers.delete` | delete and recreate containers |
 | `shell.host` | interactive shell on the server itself: bash / sh / zsh, or PowerShell / cmd on Windows (audited, Administrator only by default) |
 | `k8s.view` | Kubernetes nodes, workloads, pods, services, events |
-| `k8s.control` | rolling restart, scale, delete pods, cordon / uncordon nodes |
-| `k8s.exec` | interactive terminal inside pods (audited) |
+| `k8s.control` | rolling restart, roll back, pause, scale, delete pods, cordon / uncordon / drain nodes, run and suspend cron jobs |
+| `k8s.edit` | apply and edit YAML, change images, delete any object, Helm install / upgrade / rollback / uninstall (Administrator only by default) |
+| `k8s.secrets` | show secret and config values and Helm values (each view is audited; Administrator only by default) |
+| `mssql.query` | sign in to SQL Server with a SQL login, browse databases, run queries (queries are audited, passwords in them blanked; Administrator only by default) |
+| `k8s.exec` | interactive terminal inside pods, debug containers (audited) |
 | `docker.cleanup` | delete images / volumes / networks, prune, clear build cache |
 | `alerts.manage` | alert thresholds, SMTP, notification channels, acknowledge alerts |
 | `servers.manage` · `users.manage` · `audit.view` | administration |
@@ -239,7 +244,28 @@ The hub's own agent honours `MONITORLAB_HOST_SHELL=0`.
 
 The agent finds the cluster by itself: `kubernetes.kubeconfig`, then `KUBECONFIG`, then k3s's `/etc/rancher/k3s/k3s.yaml`, then `~/.kube/config`, then the pod's service account when the agent runs inside the cluster. On a k3s server, `monitorlab-agent install` copies the k3s kubeconfig to `/etc/monitorlab/kubeconfig` (readable only by the agent's service user), so nothing else is needed. The hub's own built-in agent reads `/host/etc/rancher/k3s/k3s.yaml` and reaches an API server that listens on the host's `127.0.0.1` through the Docker host gateway.
 
+Everything the console does in the cluster is done with the agent's own credentials, so these must allow it. The k3s kubeconfig is cluster-admin. With a service account, missing rights show up as an error on the action, and the health check names what it could not read.
+
 CPU and memory figures come from metrics-server, which k3s installs by default. Credential plugins (`exec:` users, as used by EKS/GKE) aren't supported; use a service-account token or client certificate instead.
+
+## What is new in 1.4
+
+- **Kubernetes, complete**: a side menu with these sections.
+  - *Health check*: more than 30 rules for failures, reliability, capacity, networking, storage, security and leftovers, each with a plain fix and links to the objects.
+  - *Changes*: new images, scaling, configuration changes, crashes and nodes coming and going, kept for 30 days. Changes and alerts also appear as marks on the server charts.
+  - *Map*: ingress → service → workload → pod → volume for a namespace, with broken links marked.
+  - *Sizing*: requests and limits compared with 7 days of real use, with suggested values as YAML.
+  - *All resources*: every type the cluster knows, custom resources included, with the same columns as `kubectl get`.
+  - *Edit and apply YAML*: checked by the API server first (server-side dry run) and shown as a difference before anything is saved. Conflicts with other tools and other people are detected.
+  - *Workload pages*: pods, merged logs of all replicas, revisions with comparison and rollback, pause, change image, usage.
+  - *Helm*: releases, history, values, notes and manifest are read from the cluster. Rollback, upgrade, install and uninstall need the `helm` program on that server (the hub image contains it).
+  - Drain nodes (disruption budgets respected), suspend cron jobs, debug containers for images without a shell, real volume usage, bulk delete.
+  - Alerts for pods killed for memory, volumes above 85% and TLS certificates close to expiry.
+- **SQL Server workbench**: sign in with a SQL Server login (SQL Server tab → Databases and queries). Databases with sizes and last backups; tables, columns, indexes, relations and code; a query editor with completion; results as a grid with CSV download; running requests, blocking and the most expensive queries. Queries are read-only (and rolled back) until "Allow changes" is switched on. The password is kept only in the agent's memory and forgotten after 30 minutes without use. Windows (integrated) sign-in is not supported.
+- **Background tasks**: cleanups, image pulls, bulk actions, stack redeploys, node drains and Helm actions run on the hub. The page stays usable, and they continue if the browser is closed. The list is in memory: a hub restart ends it.
+- **New look**: gauges with thresholds, small curves next to every number, zoom by dragging across a chart, linked cursors, fewer tabs, and Ctrl+K to jump anywhere.
+
+Agents must be updated to 1.4 for the new Kubernetes and SQL features. The permissions `k8s.edit`, `k8s.secrets` and `mssql.query` belong to Administrators only until you give them to a role.
 
 ## What is new in 1.3
 
@@ -293,12 +319,16 @@ pip install aiohttp
 python3 tests/mock_k8s.py --dir /tmp/mockk8s &        # start the hub with KUBECONFIG=/tmp/mockk8s/kubeconfig
 python3 tests/e2e.py … --k8s-mock-dir /tmp/mockk8s
 
+# against a real (throw-away) cluster, and optionally a real SQL Server and helm:
+python3 tests/e2e_cluster.py --hub https://127.0.0.1:8443 --email admin@… --password '…' --kubectl "k3s kubectl" \
+  --image rancher/mirrored-library-busybox:1.36.1 --helm helm --sql 127.0.0.1:1433 --sql-password '…'
+
 # browser walk-through of every page (screenshots + fails on console errors)
 pip install playwright && python -m playwright install chromium
 python3 tests/ui_walk.py --hub https://127.0.0.1:8443 --email admin@… --password '…' --out shots/
 ```
 
-The e2e suite has 217 checks (246 with `--k8s-mock-dir`). It covers authentication hardening (CSRF, origin checks, throttling, cookie flags), every Docker operation including terminal and log streams, rename and recreate (settings, networks and volumes kept), profiles, photos and sessions, the RBAC matrix, server scoping (by server and by tag, including uptime monitors), last-admin protection, enrollment with pinning and token reuse, server revocation, alert channels with real webhook delivery, and audit coverage. It cleans up everything it creates.
+The e2e suite has 222 checks (251 with `--k8s-mock-dir`). It covers authentication hardening (CSRF, origin checks, throttling, cookie flags), every Docker operation including terminal and log streams, rename and recreate (settings, networks and volumes kept), profiles, photos and sessions, the RBAC matrix, server scoping (by server and by tag, including uptime monitors), last-admin protection, enrollment with pinning and token reuse, server revocation, alert channels with real webhook delivery, and audit coverage. It cleans up everything it creates.
 
 ## Development
 
@@ -340,4 +370,4 @@ Adding a capability (Kubernetes, PostgreSQL, alerts, …) follows one pattern:
 
 ## Roadmap ideas
 
-per-server alert overrides and maintenance windows · Windows services and Event Log · multi-container merged log view · SSO (OIDC) · hub on Windows.
+port-forward and service proxy · alerts on log content · heartbeat (push) monitors · public status page · PostgreSQL query client · SSO (OIDC) · hub on Windows.

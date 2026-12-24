@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ChevronRight, FileText, Gauge, Info, SquareTerminal, Trash2 } from "lucide-react";
+import { Bug, ChevronRight, FileText, Gauge, Info, SquareTerminal, Trash2 } from "lucide-react";
 import { UsageHistory } from "../components/UsageHistory";
 import { bytes } from "../format";
 import { api, rpc } from "../api";
 import { useAuth } from "../auth";
 import type { Server } from "../types";
-import { CodeBlock, Empty, ErrorBanner, Loading, useConfirm, usePoll } from "../components/ui";
+import { CodeBlock, Dialog, Empty, ErrorBanner, Loading, Spinner, useConfirm, useLocalStorage, usePoll } from "../components/ui";
 import { LogViewer } from "../components/LogViewer";
 import { PodTerminal } from "../components/Terminal";
 import { ago, dateTime } from "../format";
@@ -170,6 +170,50 @@ function Details({ d }: { d: PodDetail }) {
   );
 }
 
+/** Terminal, with a temporary debug container for images that have no shell. */
+function PodShell({ serverId, ns, pod, containers, ephemeral, v2 }: { serverId: string; ns: string; pod: string; containers: string[]; ephemeral: string[]; v2: boolean }) {
+  const [dlg, setDlg] = useState(false);
+  const [image, setImage] = useLocalStorage("monitorlab.k8s.debugimage", "busybox:1.36");
+  const [target, setTarget] = useState(containers[0] ?? "");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [mine, setMine] = useState<string[]>([]);
+  const extra = [...new Set([...mine, ...ephemeral])];
+  const all = [...extra, ...containers];
+  const go = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await rpc<{ container: string }>(serverId, { op: "k8s_debug", namespace: ns, name: pod, image, target });
+      setMine((m) => [r.container, ...m]);
+      setDlg(false);
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div>
+      {v2 && (
+        <div className="row small muted" style={{ marginBottom: 10 }}>
+          <span className="grow">{extra.length ? "The debug container shares the pod's network and the chosen container's processes. It stops by itself after an hour." : "No shell in this image, or tools missing?"}</span>
+          <button className="btn sm outlined" onClick={() => setDlg(true)}><Bug size={15} /> Add debug container</button>
+        </div>
+      )}
+      <PodTerminal key={all.join()} serverId={serverId} namespace={ns} pod={pod} containers={all} />
+      {dlg && (
+        <Dialog title="Add a debug container" onClose={() => !busy && setDlg(false)} footer={<><button className="btn" disabled={busy} onClick={() => setDlg(false)}>Cancel</button><button className="btn filled" disabled={busy || !image.trim()} onClick={go}>{busy && <Spinner />} {busy ? "Starting…" : "Add"}</button></>}>
+          <div>A second container with its own tools joins the running pod. The application is not restarted. Kubernetes cannot remove it again before the pod is replaced.</div>
+          <div className="field"><label htmlFor="di">Image</label><input id="di" className="input mono" value={image} onChange={(e) => setImage(e.target.value)} /><span className="hint">busybox is small; nicolaka/netshoot has network tools.</span></div>
+          <div className="field"><label htmlFor="dt">See the processes of</label><select id="dt" className="select" value={target} onChange={(e) => setTarget(e.target.value)}>{containers.map((c) => <option key={c}>{c}</option>)}</select></div>
+          {err && <div className="banner crit">{err}</div>}
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
 export function PodPage() {
   const { id: serverId = "", ns = "", pod = "" } = useParams();
   const [params, setParams] = useSearchParams();
@@ -240,7 +284,7 @@ export function PodPage() {
             {restarts > 0 && <span className="chip warn">{restarts} restart{restarts === 1 ? "" : "s"}</span>}
           </div>
           <div className="sub small">
-            {ns} · {o.spec?.nodeName ?? "unscheduled"}{owner ? ` · ${owner.kind}/${owner.name}` : ""}
+            in {ns}, on {o.spec?.nodeName ?? "no node yet"}{owner ? `, started by ${owner.kind} ${owner.name}` : ""}
           </div>
         </div>
         {can("k8s.control") && (
@@ -280,7 +324,7 @@ export function PodPage() {
         />
       )}
       {tab === "terminal" &&
-        (running ? <PodTerminal serverId={serverId} namespace={ns} pod={pod} containers={containers} /> : <Empty icon={<SquareTerminal size={26} />} title="Pod is not running" />)}
+        (running ? <PodShell serverId={serverId} ns={ns} pod={pod} containers={containers} ephemeral={(o.status?.ephemeralContainerStatuses ?? []).filter((c: any) => c.state?.running).map((c: any) => c.name)} v2={(server.data?.hello?.capabilities.k8s_level ?? 0) >= 2} /> : <Empty icon={<SquareTerminal size={26} />} title="Pod is not running" />)}
       {tab === "usage" && <Usage serverId={serverId} ns={ns} pod={pod} d={d} />}
       {tab === "details" && <Details d={d} />}
     </div>

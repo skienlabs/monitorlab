@@ -253,6 +253,19 @@ pub fn evaluate(m: &MetricsSample, r: &AlertRules, sustained_cpu: Option<f64>, s
                 let more = if k.pods_failing as usize > k.failing.len() { format!(" and {} more", k.pods_failing as usize - k.failing.len()) } else { String::new() };
                 out.push(("k8s:pods".into(), Severity::Warning, format!("{} Kubernetes pod(s) failing: {}{more}", k.pods_failing, k.failing.join("; "))));
             }
+            if !k.oom_killed.is_empty() {
+                out.push(("k8s:oom".into(), Severity::Warning, format!("Killed for using too much memory in the last 15 minutes: {}", k.oom_killed.join(", "))));
+            }
+            for v in &k.volumes {
+                let pct = v.used as f64 / v.capacity.max(1) as f64 * 100.0;
+                let sev = if pct >= 95.0 { Severity::Critical } else { Severity::Warning };
+                out.push((format!("k8s:volume:{}", v.name), sev, format!("Kubernetes volume {} is {pct:.0}% full ({} of {})", v.name, human(v.used), human(v.capacity))));
+            }
+            for (name, exp) in &k.certs {
+                let days = (exp - now_ms()).div_euclid(86_400_000);
+                let sev = if days < 7 { Severity::Critical } else { Severity::Warning };
+                out.push((format!("k8s:cert:{name}"), sev, if days < 0 { format!("TLS certificate {name} has expired") } else { format!("TLS certificate {name} expires in {days} day(s)") }));
+            }
             if k.workloads_degraded > 0 {
                 out.push(("k8s:workloads".into(), Severity::Warning, format!("{} Kubernetes workload(s) have fewer ready replicas than desired", k.workloads_degraded)));
             }

@@ -19,6 +19,8 @@ pub mod diskstats;
 pub mod iis;
 pub mod install;
 pub mod mssql;
+#[cfg(feature = "mssql-query")]
+pub mod sql;
 pub mod postgres;
 pub mod session;
 pub mod system;

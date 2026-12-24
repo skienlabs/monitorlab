@@ -675,6 +675,16 @@ def main():
         for t in ["images_dangling", "build_cache", "networks", "containers"]:
             code, d = admin.post(f"/servers/{sid}/rpc", {"op": "docker_prune", "target": t})
             check(f"prune {t}", code == 200 and "space_reclaimed" in d, (code, d))
+        # Long work runs on the hub: the request returns at once and the task is followed separately.
+        code, k = admin.post(f"/servers/{sid}/tasks", {"label": "Clear build cache", "steps": [{"op": "docker_prune", "target": "build_cache"}, {"op": "docker_volume_remove", "name": f"{tag}-none"}], "parallel": 2})
+        check("background task starts", code == 200 and k.get("state") == "running" and k.get("total") == 2, (code, k))
+        for _ in range(60):
+            cur = next((x for x in admin.get("/tasks")[1] if x["id"] == k.get("id")), None)
+            if cur and cur["state"] != "running":
+                break
+            time.sleep(0.5)
+        check("task finishes and reports the step that failed", cur and cur["finished"] == 2 and cur["state"] == "failed" and len(cur["errors"]) == 1 and f"{tag}-none" in cur["errors"][0] and any("space_reclaimed" in r for r in cur["results"]), cur)
+        check("finished task can be removed", admin.req("DELETE", f"/tasks/{k.get('id')}")[0] == 200 and all(x["id"] != k.get("id") for x in admin.get("/tasks")[1]))
 
         # ------------------------------------------------------------ users, roles, scope
         section("Users, roles and access control")
@@ -698,6 +708,9 @@ def main():
         check("tester can view containers", code == 200)
         code, d = t.post(f"/servers/{sid}/rpc", {"op": "docker_prune", "target": "images_unused"})
         check("tester cannot prune", code == 403, (code, d))
+        code, d = t.post(f"/servers/{sid}/tasks", {"label": "x", "steps": [{"op": "docker_prune", "target": "images_unused"}]})
+        check("tester cannot prune in the background either", code == 403, (code, d))
+        check("tester sees only own tasks", t.get("/tasks")[1] == [])
         code, d = t.post(f"/servers/{sid}/rpc", {"op": "docker_container_remove", "id": "x"})
         check("tester cannot delete containers", code == 403, (code, d))
         code, d = t.post(f"/servers/{sid}/rpc", {"op": "docker_container_create", "image": "x"})

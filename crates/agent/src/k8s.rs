@@ -2,6 +2,10 @@
 //! kubeconfig (or the pod's service account) — nodes, workloads, pods, services, events,
 //! pod logs and exec, plus rollout restart / scale / delete pod / cordon.
 
+mod helm;
+mod insight;
+mod manage;
+
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -38,6 +42,13 @@ pub struct Kube {
     dial: Option<SocketAddr>,
     pub source: String,
     summary: Mutex<Option<(Instant, Option<K8sSummary>)>>,
+    /// Kept for tools that need their own kubeconfig (helm).
+    creds: Creds,
+    host_root: Option<String>,
+    discovery: Mutex<Option<(Instant, Arc<Vec<manage::ApiRes>>)>>,
+    #[allow(clippy::type_complexity)]
+    slow: Mutex<Option<(Instant, (Vec<monitorlab_common::VolumeFill>, Vec<(String, i64)>))>>,
+    watch: Mutex<insight::Watch>,
 }
 
 struct Creds {
@@ -138,7 +149,7 @@ fn in_cluster() -> Option<Creds> {
 }
 
 /// Default IPv4 gateway of this network namespace (the Docker host, when in a bridge network).
-fn default_gateway() -> Option<std::net::Ipv4Addr> {
+pub(crate) fn default_gateway() -> Option<std::net::Ipv4Addr> {
     let text = std::fs::read_to_string("/proc/net/route").ok()?;
     for l in text.lines().skip(1) {
         let f: Vec<&str> = l.split_whitespace().collect();
@@ -281,14 +292,43 @@ impl Kube {
         Ok(Kube {
             http: builder.build()?,
             base: format!("https://{shown}:{port}"),
-            token: c.token,
+            token: c.token.clone(),
             tls: Arc::new(tls),
             host,
             port,
             dial,
-            source: c.source,
+            source: c.source.clone(),
             summary: Mutex::new(None),
+            creds: c,
+            host_root: host_root.map(String::from),
+            discovery: Mutex::new(None),
+            slow: Mutex::new(None),
+            watch: Default::default(),
         })
+    }
+
+    /// Self-contained kubeconfig for the API address this agent really uses.
+    fn kubeconfig(&self) -> Value {
+        let e = |b: &Option<Vec<u8>>| b.as_ref().map(|b| base64::engine::general_purpose::STANDARD.encode(b));
+        let mut cluster = json!({ "server": match self.dial { Some(a) => format!("https://{a}"), None => self.base.clone() } });
+        if self.dial.is_some() {
+            cluster["tls-server-name"] = json!(self.host);
+        }
+        if self.creds.insecure {
+            cluster["insecure-skip-tls-verify"] = json!(true);
+        } else if let Some(ca) = e(&self.creds.ca) {
+            cluster["certificate-authority-data"] = json!(ca);
+        }
+        let mut user = json!({});
+        if let (Some(c), Some(k)) = (e(&self.creds.cert), e(&self.creds.key)) {
+            user["client-certificate-data"] = json!(c);
+            user["client-key-data"] = json!(k);
+        }
+        if let Some(t) = &self.token {
+            user["token"] = json!(t);
+        }
+        json!({ "apiVersion": "v1", "kind": "Config", "current-context": "c", "clusters": [{ "name": "c", "cluster": cluster }], "users": [{ "name": "c", "user": user }],
+                "contexts": [{ "name": "c", "context": { "cluster": "c", "user": "c" } }] })
     }
 
     fn req(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
@@ -948,10 +988,23 @@ impl Kube {
                 self.items("/apis/apps/v1/statefulsets"),
                 self.items("/apis/apps/v1/daemonsets"),
             );
-            Some(summarize(&nodes.ok()?, &pods.ok()?, &d.unwrap_or_default(), &st.unwrap_or_default(), &ds.unwrap_or_default()))
+            let (nodes, pods) = (nodes.ok()?, pods.ok()?);
+            // A failed list must not look like "everything was deleted" in the timeline.
+            if let (Ok(d), Ok(st), Ok(ds)) = (&d, &st, &ds) {
+                self.watch.lock().unwrap_or_else(|e| e.into_inner()).observe(&nodes, &pods, d, st, ds, now_ms());
+            }
+            Some(summarize(&nodes, &pods, &d.unwrap_or_default(), &st.unwrap_or_default(), &ds.unwrap_or_default()))
         };
-        let s = tokio::time::timeout(Duration::from_secs(8), fetch).await.ok().flatten();
-        *self.summary.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), s.clone()));
+        let mut s = tokio::time::timeout(Duration::from_secs(8), fetch).await.ok().flatten();
+        if let Some(s) = &mut s {
+            if let Ok((v, c)) = tokio::time::timeout(Duration::from_secs(8), self.slow_checks()).await {
+                s.volumes = v;
+                s.certs = c;
+            }
+        }
+        // After a failed look, try again in 5 s instead of 30.
+        let at = if s.is_some() { Instant::now() } else { Instant::now().checked_sub(Duration::from_secs(25)).unwrap_or_else(Instant::now) };
+        *self.summary.lock().unwrap_or_else(|e| e.into_inner()) = Some((at, s.clone()));
         s
     }
 
@@ -1415,6 +1468,14 @@ pub fn summarize(nodes: &[Value], pods: &[Value], deps: &[Value], sts: &[Value],
             out.pods_running += 1;
         }
         let (reason, failing) = pod_status(p, now);
+        let oom = arr(p, &["status", "containerStatuses"])
+            .iter()
+            .flat_map(|c| [c.pointer("/lastState/terminated"), c.pointer("/state/terminated")])
+            .flatten()
+            .any(|t| s(t, &["reason"]) == "OOMKilled" && now - ts_ms(s(t, &["finishedAt"])) < 15 * 60_000);
+        if oom && out.oom_killed.len() < 10 {
+            out.oom_killed.push(format!("{}/{}", s(p, &["metadata", "namespace"]), s(p, &["metadata", "name"])));
+        }
         if failing {
             out.pods_failing += 1;
             if out.failing.len() < 10 {

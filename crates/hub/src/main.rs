@@ -2,6 +2,7 @@ mod agent_ws;
 mod alerts;
 mod api;
 mod auth;
+mod cluster;
 mod config;
 mod db;
 mod metrics;
@@ -13,6 +14,7 @@ mod rbac;
 mod registry;
 mod state;
 mod tags;
+mod tasks;
 mod tls;
 mod util;
 
@@ -135,6 +137,12 @@ fn router(state: S) -> Router {
         .route("/servers/{id}", get(api::get_server).patch(api::rename_server).delete(api::delete_server))
         .route("/servers/{id}/metrics", get(api::server_metrics))
         .route("/servers/{id}/rpc", post(api::server_rpc))
+        .route("/servers/{id}/tasks", post(tasks::start))
+        .route("/tasks", get(tasks::list).delete(tasks::clear))
+        .route("/tasks/{id}", delete(tasks::remove))
+        .route("/servers/{id}/k8s/timeline", get(cluster::timeline))
+        .route("/servers/{id}/k8s/sizing", get(cluster::sizing))
+        .route("/server-sparks", get(cluster::sparks))
         .route("/servers/{id}/stream", get(api::server_stream))
         .route("/servers/{id}/enroll-token", post(api::new_enroll_token))
         .route("/users", get(api::list_users).post(api::create_user))
@@ -335,6 +343,7 @@ async fn run() -> Result<()> {
         tls: tls.clone(),
         throttle: Throttle::default(),
         rules: std::sync::RwLock::new(Default::default()),
+        tasks: Default::default(),
         brand: std::sync::RwLock::new(cfg.brand_name.clone()),
         company: std::sync::RwLock::new(cfg.company_name.clone()),
     });

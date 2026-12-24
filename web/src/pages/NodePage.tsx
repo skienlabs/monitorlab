@@ -32,7 +32,7 @@ function Alloc({ icon, label, used, req, lim, cap, fmt }: { icon: React.ReactNod
       <div className="row small" style={{ marginBottom: 10, gap: 6 }}>{icon}<b>{label}</b><span className="spacer" /><span className="muted">allocatable {fmt(cap)}</span></div>
       {[["Used", used], ["Requests", req], ["Limits", lim]].map(([k, v]) => (
         <div key={k as string} style={{ marginBottom: 8 }}>
-          <div className="row small"><span className="muted">{k as string}</span><span className="spacer" /><span className="tnum">{v == null ? "—" : `${fmt(v as number)} · ${p(v as number).toFixed(0)}%`}</span></div>
+          <div className="row small"><span className="muted">{k as string}</span><span className="spacer" /><span className="tnum">{v == null ? "—" : <>{fmt(v as number)}<b style={{ marginLeft: 10 }}>{p(v as number).toFixed(0)}%</b></>}</span></div>
           <Meter value={v == null ? 0 : Math.min(100, p(v as number))} />
         </div>
       ))}
@@ -60,12 +60,12 @@ export function NodePage() {
             <span>{node}</span>
           </div>
           <div className="row wrap" style={{ gap: 10 }}>
-            <h1 className="mono">{n.name}</h1>
+            <h1>{n.name}</h1>
             <span className={`chip ${n.ready ? "good" : "crit"}`}>{n.ready ? "Ready" : "Not ready"}</span>
             {n.unschedulable && <span className="chip warn">Cordoned</span>}
             {n.roles.map((r) => <span key={r} className="chip outline">{r}</span>)}
           </div>
-          <div className="sub small">{n.info.osImage} · {n.info.kubeletVersion} · {n.info.containerRuntimeVersion} · {n.addresses.map((a) => a.address).join(", ")} · created {dateTime(n.created)}</div>
+          <div className="sub small">{n.info.osImage}, {n.info.kubeletVersion}, {n.info.containerRuntimeVersion?.replace("://", " ")}, {n.addresses.map((a) => a.address).join(", ")}, created {dateTime(n.created)}</div>
         </div>
       </div>
       <div className="grid grid-3" style={{ marginBottom: 16 }}>
@@ -75,7 +75,7 @@ export function NodePage() {
           <div className="row small" style={{ marginBottom: 10, gap: 6 }}><Boxes size={15} /><b>Pods</b><span className="spacer" /><span className="muted">max {n.allocatable.pods}</span></div>
           <div className="row small"><span className="muted">Scheduled</span><span className="spacer" /><span className="tnum">{n.pods.length}</span></div>
           <Meter value={n.allocatable.pods ? (n.pods.length / n.allocatable.pods) * 100 : 0} />
-          <div className="small muted" style={{ marginTop: 10 }}>{n.images} images on the node · ephemeral storage {bytes(n.capacity.storage)}</div>
+          <div className="small muted" style={{ marginTop: 10 }}>{n.images} images on the node, ephemeral storage {bytes(n.capacity.storage)}</div>
           {n.taints.length > 0 && <div className="small" style={{ marginTop: 8 }}>Taints: {n.taints.map((t) => <span key={t.key} className="chip outline mono" style={{ fontSize: 11, marginRight: 4 }}>{t.key}{t.value ? `=${t.value}` : ""}:{t.effect}</span>)}</div>}
         </div>
       </div>
@@ -87,7 +87,7 @@ export function NodePage() {
             return (
               <div key={c.type} className="row small" style={{ gap: 8 }}>
                 <span className={`chip ${bad ? "crit" : "good"}`}>{c.type}</span>
-                <span className="muted">{c.reason} — {c.message}</span>
+                <span className="muted">{c.message}</span>
                 <span className="spacer" /><span className="faint">{ago(c.since)}</span>
               </div>
             );

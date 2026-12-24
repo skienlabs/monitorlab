@@ -18,11 +18,14 @@ import { AuditPage } from "./pages/AuditPage";
 import { AccountPage } from "./pages/AccountPage";
 import { PodPage } from "./pages/PodPage";
 import { NodePage } from "./pages/NodePage";
+import { WorkloadPage } from "./pages/k8s/WorkloadPage";
 import { StackPage } from "./pages/Stacks";
 import { MonitorPage, UptimePage } from "./pages/Uptime";
 import { AlertsPage } from "./pages/AlertsPage";
 import { AlertSettings } from "./pages/AlertSettings";
 import { useAlertCount } from "./servers";
+import { Palette } from "./components/Palette";
+import { TaskTray } from "./components/TaskTray";
 
 function ThemeToggle() {
   const { mode, setMode } = useTheme();
@@ -195,6 +198,8 @@ function Shell({ children }: { children: ReactNode }) {
           <span className="ellipsis">{name}</span>
         </Link>
         <div className="spacer" />
+        <Palette />
+        <TaskTray />
         <InstallApp />
         <ThemeToggle />
         <UserMenu />
@@ -237,6 +242,7 @@ function Routed() {
           <Route path="/servers/:id" element={<ServerPage />} />
           <Route path="/servers/:id/containers/:cid" element={<ContainerPage />} />
           <Route path="/servers/:id/k8s/:ns/:pod" element={<PodPage />} />
+          <Route path="/servers/:id/k8s-workloads/:kind/:ns/:name" element={<WorkloadPage />} />
           <Route path="/servers/:id/k8s-nodes/:node" element={<NodePage />} />
           <Route path="/servers/:id/stacks/:project" element={<StackPage />} />
           <Route path="/uptime" element={<UptimePage />} />

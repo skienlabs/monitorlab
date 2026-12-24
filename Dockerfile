@@ -68,11 +68,28 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked -p monitorlab-hub --target "$T"; \
     mkdir -p /out; cp "target/$T/release/monitorlab-hub" /out/monitorlab-hub
 
+# ---------------------------------------------------------------- helm (chart install, upgrade and rollback from the console)
+FROM --platform=$BUILDPLATFORM ${REGISTRY}/debian:bookworm-slim AS helm
+ARG TARGETARCH
+ARG HELM_VERSION=v3.22.2
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/*
+RUN set -e; \
+    case "$TARGETARCH" in \
+      arm64) A=arm64; S=1206981b10ab2ec836a94c9b9041712baf465d58bf89841d57366d4e04c80e7d;; \
+      *) A=amd64; S=ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd;; \
+    esac; \
+    curl -fsSL --retry 5 -o /tmp/helm.tgz "https://get.helm.sh/helm-${HELM_VERSION}-linux-$A.tar.gz"; \
+    echo "$S  /tmp/helm.tgz" | sha256sum -c -; \
+    mkdir -p /out; tar -xzf /tmp/helm.tgz -C /out --strip-components=1 "linux-$A/helm"
+
 # ---------------------------------------------------------------- runtime
 FROM ${REGISTRY}/debian:bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates tzdata \
  && rm -rf /var/lib/apt/lists/*
+COPY --from=helm /out/helm /usr/local/bin/helm
 COPY --from=hub /out/monitorlab-hub /usr/local/bin/monitorlab-hub
 COPY --from=agents /out/agents /opt/monitorlab/agents
 # macOS agents are built by CI on a Mac runner and dropped into extra-agents/ (empty for local builds).

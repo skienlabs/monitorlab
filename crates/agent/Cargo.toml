@@ -13,7 +13,7 @@ path = "src/main.rs"
 [features]
 default = ["mssql-query"]
 # Optional live queries against SQL Server DMVs (needs a read-only login in agent.toml).
-mssql-query = ["dep:tiberius", "dep:tokio-util"]
+mssql-query = ["dep:tiberius", "dep:tokio-util", "dep:chrono"]
 
 [dependencies]
 monitorlab-common = { path = "../common" }
@@ -36,12 +36,15 @@ sysinfo = { version = "0.33", default-features = false, features = ["system", "d
 bollard = { version = "0.18", default-features = false, features = ["http", "pipe"] }
 toml = "0.8"
 serde_yaml = "0.9"
+flate2 = "1"
+x509-parser = "0.16"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-manual-roots-no-provider"] }
 roxmltree = "0.20"
 tokio-postgres = "0.7"
 portable-pty = "0.9"
 tokio-postgres-rustls = "0.13"
-tiberius = { version = "0.12", default-features = false, features = ["tds73", "rustls"], optional = true }
+tiberius = { version = "0.12", default-features = false, features = ["tds73", "rustls", "chrono", "sql-browser-tokio"], optional = true }
+chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
 tokio-util = { version = "0.7", features = ["compat"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]

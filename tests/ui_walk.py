@@ -35,7 +35,7 @@ async def main():
         await page.screenshot(path=f"{OUT}/01-login.png")
         await page.fill("#email", A.email); await page.fill("#password", A.password)
         await page.click("button:has-text('Sign in')")
-        await page.wait_for_selector(".server-card")
+        await page.wait_for_selector("a.srv")
         await page.wait_for_timeout(800)
         await page.screenshot(path=f"{OUT}/02-overview.png")
         sid = await page.evaluate("fetch('/api/servers').then(r => r.json()).then(l => l.find(s => s.is_local).id)")
@@ -89,16 +89,29 @@ async def main():
         await page.screenshot(path=f"{OUT}/13-dark-server.png")
         await page.goto(f"{H}/servers/{sid}/containers/{cont}?tab=logs"); await page.wait_for_selector(".logs-view .ln"); await page.wait_for_timeout(1500)
         await page.screenshot(path=f"{OUT}/14-dark-logs.png")
-        await page.goto(f"{H}/"); await page.wait_for_selector(".server-card"); await page.wait_for_timeout(500)
+        await page.goto(f"{H}/"); await page.wait_for_selector("a.srv"); await page.wait_for_timeout(500)
         await page.screenshot(path=f"{OUT}/15-dark-overview.png")
+        # Kubernetes, when the hub's own agent sees a cluster
+        if await page.evaluate(f"fetch('/api/servers/{sid}').then(r => r.json()).then(s => !!s.hello?.capabilities.kubernetes)"):
+            for k in ["overview", "health", "timeline", "map", "sizing", "namespaces", "events", "workloads", "pods", "jobs", "helm", "network", "storage", "config", "all"]:
+                await page.goto(f"{H}/servers/{sid}?tab=k8s&k={k}"); await page.wait_for_selector(".rail button.on"); await page.wait_for_timeout(1800)
+                if await page.locator(".banner.crit:not(.reasons)", has_text="Retry").count(): errors.append(f"kubernetes {k}: {await page.locator('.banner.crit:not(.reasons)').first.inner_text()}")
+                await page.screenshot(path=f"{OUT}/20-k8s-{k}.png")
+            await page.goto(f"{H}/servers/{sid}?tab=k8s&k=workloads"); await page.wait_for_selector("tbody tr td a"); await page.click("tbody tr td a")
+            await page.wait_for_selector("text=Containers"); u = page.url.split("?")[0]
+            for x in ["pods", "logs", "revisions", "changes", "usage", "events"]:
+                await page.goto(f"{u}?tab={x}"); await page.wait_for_timeout(1500); await page.screenshot(path=f"{OUT}/21-workload-{x}.png")
+        # jump box
+        await page.keyboard.press("Control+k"); await page.wait_for_selector(".pal"); await page.keyboard.type("audit"); await page.keyboard.press("Enter"); await page.wait_for_url("**/admin/audit")
         # narrow viewport
         await page.set_viewport_size({"width": 420, "height": 860})
-        await page.goto(f"{H}/"); await page.wait_for_selector(".server-card"); await page.wait_for_timeout(500)
+        await page.goto(f"{H}/"); await page.wait_for_selector("a.srv"); await page.wait_for_timeout(500)
         await page.screenshot(path=f"{OUT}/19-mobile.png")
         wide = await page.evaluate("document.documentElement.scrollWidth > window.innerWidth + 2")
         if wide: errors.append("horizontal overflow on narrow viewport")
         await b.close()
-    real = [e for e in errors if "401 (Unauthorized)" not in e]
+    # The service worker cannot load with a self-signed certificate; that is the browser's rule, not a fault.
+    real = [e for e in errors if "401 (Unauthorized)" not in e and "SSL certificate error occurred when fetching the script" not in e]
     print("screenshots in", OUT)
     print("problems:", len(real))
     for e in real[:30]: print(" ", e[:300])

@@ -21,6 +21,9 @@ pub const ALERTS_MANAGE: &str = "alerts.manage";
 pub const K8S_VIEW: &str = "k8s.view";
 pub const K8S_CONTROL: &str = "k8s.control";
 pub const K8S_EXEC: &str = "k8s.exec";
+pub const K8S_EDIT: &str = "k8s.edit";
+pub const K8S_SECRETS: &str = "k8s.secrets";
+pub const MSSQL_QUERY: &str = "mssql.query";
 pub const SHELL_HOST: &str = "shell.host";
 pub const SERVICES_VIEW: &str = "services.view";
 pub const SERVICES_CONTROL: &str = "services.control";
@@ -47,7 +50,10 @@ pub const CATALOG: &[PermInfo] = &[
     PermInfo { key: LOGS_VIEW, group: "Monitoring", label: "View logs", description: "Container, pod, IIS and SQL Server logs", dangerous: false },
     PermInfo { key: CONTAINERS_CONTROL, group: "Operations", label: "Control containers", description: "Start, stop, restart, pause and kill containers", dangerous: false },
     PermInfo { key: IIS_CONTROL, group: "Operations", label: "Control IIS", description: "Start/stop sites, recycle application pools", dangerous: false },
-    PermInfo { key: K8S_CONTROL, group: "Operations", label: "Control Kubernetes", description: "Restart rollouts, scale workloads, delete pods, cordon nodes", dangerous: false },
+    PermInfo { key: K8S_CONTROL, group: "Operations", label: "Control Kubernetes", description: "Restart, scale, pause and roll back workloads, delete pods, cordon and drain nodes, run cron jobs", dangerous: false },
+    PermInfo { key: K8S_EDIT, group: "Destructive", label: "Edit Kubernetes", description: "Apply YAML, change images, delete any resource, manage Helm releases. As powerful as cluster administrator", dangerous: true },
+    PermInfo { key: K8S_SECRETS, group: "Destructive", label: "View Kubernetes secrets", description: "Show the values of Secrets, ConfigMaps and Helm releases (every reveal is logged)", dangerous: true },
+    PermInfo { key: MSSQL_QUERY, group: "Operations", label: "Query SQL Server", description: "Sign in with a SQL login, browse databases and run queries. What a query may do is decided by that login", dangerous: true },
     PermInfo { key: POSTGRES_CONTROL, group: "Operations", label: "Control PostgreSQL sessions", description: "Cancel queries and terminate connections", dangerous: true },
     PermInfo { key: SERVICES_CONTROL, group: "Operations", label: "Control services", description: "Start, stop, restart, enable and disable system services", dangerous: true },
     PermInfo { key: CONTAINERS_EXEC, group: "Operations", label: "Container terminal", description: "Open an interactive shell inside containers", dangerous: true },
@@ -134,6 +140,26 @@ pub fn for_request(r: &Request) -> &'static str {
         | Request::K8sEvents { .. }
         | Request::K8sGet { .. } => K8S_VIEW,
         Request::K8sPodDelete { .. } | Request::K8sRolloutRestart { .. } | Request::K8sScale { .. } | Request::K8sNodeCordon { .. } | Request::K8sCronJobTrigger { .. } => K8S_CONTROL,
+        Request::K8sObject { reveal: true, .. } | Request::HelmRelease { reveal: true, .. } => K8S_SECRETS,
+        Request::K8sApiResources
+        | Request::K8sList { .. }
+        | Request::K8sObject { .. }
+        | Request::K8sRolloutHistory { .. }
+        | Request::K8sHealth { .. }
+        | Request::K8sTopology { .. }
+        | Request::K8sVolumes
+        | Request::HelmReleases
+        | Request::HelmRelease { .. } => K8S_VIEW,
+        Request::K8sCronJobSuspend { .. } | Request::K8sRollback { .. } | Request::K8sRolloutPause { .. } | Request::K8sDrain { .. } => K8S_CONTROL,
+        Request::K8sApply { .. } | Request::K8sDelete { .. } | Request::K8sSetImage { .. } | Request::HelmRollback { .. } | Request::HelmUninstall { .. } | Request::HelmInstall { .. } => K8S_EDIT,
+        Request::K8sDebug { .. } => K8S_EXEC,
+        Request::SqlLogin { .. }
+        | Request::SqlLogout { .. }
+        | Request::SqlDatabases { .. }
+        | Request::SqlObjects { .. }
+        | Request::SqlObject { .. }
+        | Request::SqlQuery { .. }
+        | Request::SqlActivity { .. } => MSSQL_QUERY,
         Request::K8sResources { .. } | Request::K8sNodeDetail { .. } | Request::K8sNamespaceUsage => K8S_VIEW,
         Request::ServicesList => SERVICES_VIEW,
         Request::ScheduleList => SERVICES_VIEW,
@@ -151,7 +177,7 @@ pub fn for_request(r: &Request) -> &'static str {
     }
 }
 
-/// Requests that change state are written to the audit log.
+/// Requests that change state, or show something secret, are written to the audit log.
 pub fn is_mutating(r: &Request) -> bool {
     matches!(
         r,
@@ -174,6 +200,21 @@ pub fn is_mutating(r: &Request) -> bool {
             | Request::K8sScale { .. }
             | Request::K8sNodeCordon { .. }
             | Request::K8sCronJobTrigger { .. }
+            | Request::K8sCronJobSuspend { .. }
+            | Request::K8sApply { dry_run: false, .. }
+            | Request::K8sDelete { .. }
+            | Request::K8sRollback { .. }
+            | Request::K8sRolloutPause { .. }
+            | Request::K8sSetImage { .. }
+            | Request::K8sDrain { .. }
+            | Request::K8sDebug { .. }
+            | Request::K8sObject { reveal: true, .. }
+            | Request::HelmRelease { reveal: true, .. }
+            | Request::HelmRollback { .. }
+            | Request::HelmUninstall { .. }
+            | Request::HelmInstall { .. }
+            | Request::SqlLogin { .. }
+            | Request::SqlQuery { .. }
             | Request::ServiceAction { .. }
             | Request::PgBackend { .. }
             | Request::ScheduleAction { .. }
@@ -191,7 +232,7 @@ pub fn for_stream(r: &StreamRequest) -> &'static str {
         StreamRequest::SystemLive { .. } => SERVERS_VIEW,
         StreamRequest::IisLogFollow { .. } => LOGS_VIEW,
         StreamRequest::MssqlLogFollow { .. } => LOGS_VIEW,
-        StreamRequest::K8sPodLogs { .. } => LOGS_VIEW,
+        StreamRequest::K8sPodLogs { .. } | StreamRequest::K8sWorkloadLogs { .. } => LOGS_VIEW,
         StreamRequest::K8sPodExec { .. } => K8S_EXEC,
         StreamRequest::HostShell { .. } => SHELL_HOST,
         StreamRequest::StackLogs { .. } => LOGS_VIEW,
@@ -203,6 +244,9 @@ pub fn for_stream(r: &StreamRequest) -> &'static str {
 pub fn timeout_secs(r: &Request) -> u64 {
     match r {
         Request::DockerPrune { .. } | Request::DockerImagePull { .. } | Request::DockerContainerCreate { .. } | Request::DockerImageRemove { .. } | Request::DockerContainerRecreate { .. } | Request::DockerStackAction { .. } | Request::SelfUpdate { .. } => 900,
+        Request::K8sDrain { .. } | Request::HelmRollback { .. } | Request::HelmUninstall { .. } | Request::HelmInstall { .. } => 660,
+        Request::K8sApply { .. } | Request::K8sHealth { .. } | Request::K8sDebug { .. } => 90,
+        Request::SqlQuery { timeout_secs, .. } => timeout_secs.unwrap_or(60).clamp(1, 600) as u64 + 30,
         Request::DockerContainerAction { .. } | Request::DockerContainerRemove { .. } => 120,
         Request::DockerDiskUsage | Request::IisSiteAction { .. } | Request::IisAppPoolAction { .. } => 120,
         _ => 30,

@@ -2,6 +2,7 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useLayout
 import { createPortal } from "react-dom";
 import { Check, Copy, Search as SearchIcon, X } from "lucide-react";
 import type { Status } from "../types";
+import { startTask, TaskSpec } from "../tasks";
 
 // ------------------------------------------------------------------ toasts
 
@@ -64,8 +65,11 @@ export interface ConfirmOpts {
   typeToConfirm?: string;
   /** Optional checkbox (e.g. "force"); its value is passed to the action. */
   option?: string;
-  action: (option: boolean) => Promise<unknown>;
+  /** Runs while the dialog waits. Leave it out when `background` is given. */
+  action?: (option: boolean) => Promise<unknown>;
   success?: string | ((result: any) => string);
+  /** Hand the work to the hub and close at once; progress shows in the task list. */
+  background?: (option: boolean) => TaskSpec;
 }
 
 const ConfirmCtx = createContext<(o: ConfirmOpts) => void>(() => {});
@@ -87,7 +91,12 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     if (!opts) return;
     setBusy(true);
     try {
-      const r = await opts.action(opt);
+      if (opts.background) {
+        await startTask(opts.background(opt));
+        setOpts(null);
+        return;
+      }
+      const r = await opts.action?.(opt);
       if (opts.success) toast(typeof opts.success === "function" ? opts.success(r) : opts.success);
       setOpts(null);
     } catch (e: any) {
@@ -377,6 +386,9 @@ export function CodeBlock({ children }: { children: string }) {
 
 // ------------------------------------------------------------------ data hooks
 
+/** Window event: every mounted `usePoll` loads again. */
+export const REFRESH = "monitorlab:refresh";
+
 /** Fetch with optional polling; keeps the previous data visible while refreshing. */
 export function usePoll<T>(fn: () => Promise<T>, deps: unknown[], intervalMs = 0) {
   const [data, setData] = useState<T | null>(null);
@@ -404,9 +416,11 @@ export function usePoll<T>(fn: () => Promise<T>, deps: unknown[], intervalMs = 0
     setData(null);
     setError(null);
     load();
-    if (!intervalMs) return;
-    const t = setInterval(() => document.visibilityState === "visible" && load(), intervalMs);
+    // A finished background task may have changed what this screen shows.
+    window.addEventListener(REFRESH, load);
+    const t = intervalMs ? setInterval(() => document.visibilityState === "visible" && load(), intervalMs) : undefined;
     return () => {
+      window.removeEventListener(REFRESH, load);
       clearInterval(t);
       seq.current++;
     };

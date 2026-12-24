@@ -4,7 +4,7 @@ import { ChevronRight, CirclePlay, CircleStop, CloudDownload, FileCode2, FileTex
 import { api, rpc } from "../api";
 import { useAuth } from "../auth";
 import type { Server } from "../types";
-import { CodeBlock, Empty, ErrorBanner, Loading, SearchBox, Spinner, useConfirm, usePoll, useToast, Sorted } from "../components/ui";
+import { CodeBlock, Empty, ErrorBanner, Loading, SearchBox, useConfirm, usePoll, Sorted } from "../components/ui";
 import { LogViewer } from "../components/LogViewer";
 import { UsageHistory } from "../components/UsageHistory";
 import { bytes } from "../format";
@@ -130,10 +130,8 @@ export function StackPage() {
   const [params, setParams] = useSearchParams();
   const { can } = useAuth();
   const confirm = useConfirm();
-  const toast = useToast();
   const server = usePoll(() => api<Server>(`/servers/${serverId}`), [serverId], 30_000);
   const { data, error, reload } = usePoll(() => rpc<Stack[]>(serverId, { op: "docker_stacks" }), [serverId], 5_000);
-  const [busy, setBusy] = useState<string | null>(null);
   const st = data?.find((x) => x.name === project);
   const tabs = [
     { key: "containers", label: "Containers", icon: <Layers size={17} />, show: true },
@@ -149,17 +147,7 @@ export function StackPage() {
       body,
       confirm: label,
       danger,
-      action: async () => {
-        setBusy(action);
-        try {
-          const r = await rpc<{ ok: boolean; failed: number; results: { container: string; ok: boolean; error?: string }[] }>(serverId, { op: "docker_stack_action", project, action });
-          if (r.failed) toast(`${r.failed} container(s) failed: ${r.results.filter((x) => !x.ok).map((x) => `${x.container}: ${x.error}`).join("; ")}`, true);
-          else toast(`${project}: ${label.toLowerCase()} done`);
-        } finally {
-          setBusy(null);
-          reload();
-        }
-      },
+      background: () => ({ serverId, label: `${label} ${project}`, steps: [{ op: "docker_stack_action", project, action }] }),
     });
 
   if (error && !data) return <div className="page"><ErrorBanner error={error} onRetry={reload} /></div>;
@@ -191,23 +179,22 @@ export function StackPage() {
         <div className="card action-bar" style={{ padding: 8, marginBottom: 16 }} role="toolbar" aria-label="Stack actions">
           {can("containers.control") && (
             <>
-              <button className="btn sm go" disabled={!!busy || st.running === st.total} onClick={() => run("start", "Start", "Starts every stopped container of the stack.")}>{busy === "start" ? <Spinner /> : <CirclePlay size={16} />} Start</button>
-              <button className="btn sm" disabled={!!busy || st.running === 0} onClick={() => run("stop", "Stop", "Stops every running container of the stack.", true)}>{busy === "stop" ? <Spinner /> : <CircleStop size={16} />} Stop</button>
-              <button className="btn sm" disabled={!!busy} onClick={() => run("restart", "Restart", "Restarts every container of the stack.")}>{busy === "restart" ? <Spinner /> : <RotateCcw size={16} />} Restart</button>
+              <button className="btn sm go" disabled={st.running === st.total} onClick={() => run("start", "Start", "Starts every stopped container of the stack.")}><CirclePlay size={16} /> Start</button>
+              <button className="btn sm" disabled={st.running === 0} onClick={() => run("stop", "Stop", "Stops every running container of the stack.", true)}><CircleStop size={16} /> Stop</button>
+              <button className="btn sm" onClick={() => run("restart", "Restart", "Restarts every container of the stack.")}><RotateCcw size={16} /> Restart</button>
             </>
           )}
           {can("containers.delete") && (
             <>
               <span className="sep" />
-              <button className="btn sm" disabled={!!busy} onClick={() => run("pull_redeploy", "Pull & redeploy", "Pulls the latest image of every service, then recreates each container with its current settings, networks and volumes (like docker compose pull && docker compose up -d). Containers whose image did not change are recreated too.")}>
-                {busy === "pull_redeploy" ? <Spinner /> : <CloudDownload size={16} />} Pull &amp; redeploy
+              <button className="btn sm" onClick={() => run("pull_redeploy", "Pull & redeploy", "Pulls the latest image of every service, then recreates each container with its current settings, networks and volumes (like docker compose pull && docker compose up -d). Containers whose image did not change are recreated too.")}>
+                <CloudDownload size={16} /> Pull &amp; redeploy
               </button>
-              <button className="btn sm" disabled={!!busy} onClick={() => run("redeploy", "Redeploy", "Recreates every container with its current settings, without pulling images.")}>
-                {busy === "redeploy" ? <Spinner /> : <RefreshCcwDot size={16} />} Redeploy
+              <button className="btn sm" onClick={() => run("redeploy", "Redeploy", "Recreates every container with its current settings, without pulling images.")}>
+                <RefreshCcwDot size={16} /> Redeploy
               </button>
             </>
           )}
-          {busy && <span className="small muted">Working… this can take a while for large images.</span>}
         </div>
       )}
 

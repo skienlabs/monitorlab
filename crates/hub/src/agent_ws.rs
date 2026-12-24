@@ -155,6 +155,9 @@ async fn persist_msg(state: &S, agent_id: &str, m: AgentMsg) {
             if let Err(e) = crate::history::insert(&state.db, &id, &m).await {
                 tracing::warn!("usage history insert failed: {e:#}");
             }
+            if let Err(e) = crate::cluster::insert_changes(&state.db, &id, &m.k8s_changes).await {
+                tracing::warn!("cluster timeline insert failed: {e:#}");
+            }
             if let Err(e) = metrics::insert(&state.db, id.clone(), m).await {
                 tracing::warn!("metrics insert failed: {e:#}");
             }

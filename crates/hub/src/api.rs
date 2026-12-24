@@ -203,31 +203,140 @@ pub async fn server_metrics(State(state): State<S>, user: AuthUser, Path(id): Pa
 pub async fn server_rpc(State(state): State<S>, user: AuthUser, Path(id): Path<String>, Json(req): Json<Request>) -> ApiResult<Json<Value>> {
     let row = get_server_row(&state, &user, &id).await?;
     user.require(rbac::for_request(&req))?;
-    let conn = state.reg.get(&id).ok_or_else(|| ApiError::unavailable("Server is offline"))?;
-    let mutating = rbac::is_mutating(&req);
-    let detail = mutating.then(|| serde_json::to_string(&req).unwrap_or_default());
-    let name = req.name();
+    let login = matches!(req, Request::SqlLogin { .. });
+    let key = format!("sql:{}:{id}", user.id);
+    if login {
+        if let Some(s) = state.throttle.blocked(&key) {
+            return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, format!("Too many failed sign-ins. Try again in {s} seconds")));
+        }
+    }
+    let res = run_request(&state, &user, &row.id, &row.name, req).await;
+    if login {
+        match &res {
+            Ok(_) => state.throttle.clear(&key),
+            Err(_) => state.throttle.fail(&key, 8, 300, 300),
+        }
+    }
+    res.map(Json)
+}
+
+/// Name and access check for a server, for other modules.
+pub async fn server_access(state: &S, user: &AuthUser, id: &str) -> ApiResult<(String, String)> {
+    let r = get_server_row(state, user, id).await?;
+    Ok((r.id, r.name))
+}
+
+/// Send one already authorised request to an agent and write the audit entry.
+pub async fn run_request(state: &S, user: &AuthUser, id: &str, name: &str, req: Request) -> ApiResult<Value> {
+    let conn = state.reg.get(id).ok_or_else(|| ApiError::unavailable("Server is offline"))?;
+    let detail = rbac::is_mutating(&req).then(|| audit_detail(&req));
+    let action = req.name();
     let timeout = Duration::from_secs(rbac::timeout_secs(&req));
     let res = conn.rpc(req, timeout).await;
-    if mutating {
+    if let Some(detail) = detail {
+        // An apply can succeed for some objects and fail for others: record what really happened.
+        let failed = res.as_ref().ok().and_then(|v| v["failed"].as_u64()).unwrap_or(0);
+        let applied = res.as_ref().ok().and_then(|v| v["results"].as_array()).filter(|_| action == "k8s_apply").map(|l| {
+            l.iter()
+                .map(|r| format!("{} {}{} {}", r["kind"].as_str().unwrap_or(""), r["namespace"].as_str().map(|n| format!("{n}/")).unwrap_or_default(), r["name"].as_str().unwrap_or(""), r["action"].as_str().unwrap_or("")))
+                .collect::<Vec<_>>()
+                .join("; ")
+        });
+        let detail = applied.unwrap_or(detail);
         audit(
-            &state,
-            Some(&user),
+            state,
+            Some(user),
             "",
             AuditEntry {
-                action: name,
-                server: Some((&row.id, &row.name)),
+                action,
+                server: Some((id, name)),
                 target: None,
-                detail: match &res {
+                detail: Some(match &res {
                     Ok(_) => detail,
-                    Err(e) => Some(format!("{} — error: {e}", detail.unwrap_or_default())),
-                },
-                ok: res.is_ok(),
+                    Err(e) => format!("{detail} — error: {e}"),
+                }),
+                ok: res.is_ok() && failed == 0,
             },
         )
         .await;
     }
-    res.map(Json).map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e.to_string()))
+    res.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e.to_string()))
+}
+
+/// What the audit log keeps of a request. Never passwords, session ids, YAML or chart values.
+fn audit_detail(r: &Request) -> String {
+    match r {
+        Request::SqlLogin { host, port, instance, user, .. } => {
+            format!("login {user} at {}{}{}", if host.is_empty() { "this server" } else { host }, instance.as_ref().map(|i| format!("\\{i}")).unwrap_or_default(), port.map(|p| format!(":{p}")).unwrap_or_default())
+        }
+        Request::SqlQuery { database, sql, read_only, .. } => {
+            let mut s: String = mask_sql(sql).chars().take(2000).collect();
+            if sql.chars().count() > 2000 {
+                s.push('…');
+            }
+            format!("{database}{}: {s}", if *read_only { " (read-only)" } else { "" })
+        }
+        Request::K8sApply { yaml, .. } => format!("{} bytes of YAML", yaml.len()),
+        Request::HelmInstall { namespace, name, chart, repo, version, .. } => format!("{namespace}/{name}: chart {chart} {version} {repo}").trim().to_string(),
+        r => serde_json::to_string(r).unwrap_or_default(),
+    }
+}
+
+/// `PASSWORD = 'x'` and `SECRET = 'x'` in a query are blanked before it is logged.
+fn mask_sql(sql: &str) -> String {
+    let up = sql.to_ascii_uppercase();
+    let b = sql.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < sql.len() {
+        let hit = ["PASSWORD", "SECRET", "PWD"].iter().filter_map(|k| up[i..].find(k).map(|p| i + p + k.len())).min();
+        let Some(mut j) = hit else { break };
+        while j < b.len() && (b[j].is_ascii_whitespace() || b[j] == b'=') {
+            j += 1;
+        }
+        if j < b.len() && matches!(b[j], b'N' | b'n') && b.get(j + 1) == Some(&b'\'') {
+            j += 1;
+        }
+        if b.get(j) != Some(&b'\'') {
+            out.push_str(&sql[i..hit.unwrap()]);
+            i = hit.unwrap();
+            continue;
+        }
+        out.push_str(&sql[i..j]);
+        out.push_str("'***'");
+        let mut k = j + 1;
+        while k < b.len() {
+            if b[k] == b'\'' {
+                if b.get(k + 1) == Some(&b'\'') {
+                    k += 1;
+                } else {
+                    break;
+                }
+            }
+            k += 1;
+        }
+        i = (k + 1).min(sql.len());
+    }
+    out.push_str(&sql[i..]);
+    out
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+
+    #[test]
+    fn nothing_secret_is_logged() {
+        assert_eq!(mask_sql("CREATE LOGIN a WITH PASSWORD = N'p''w', x"), "CREATE LOGIN a WITH PASSWORD = N'***', x");
+        assert_eq!(mask_sql("select password from users"), "select password from users");
+        assert_eq!(mask_sql("password='é1' AND secret = 'b'"), "password='***' AND secret = '***'");
+        let l = audit_detail(&Request::SqlLogin { host: String::new(), port: None, instance: None, user: "sa".into(), password: "hunter2".into() });
+        assert!(!l.contains("hunter2") && l.contains("sa"));
+        let q = audit_detail(&Request::SqlQuery { session: "tok3n".into(), database: "db".into(), sql: "select 1".into(), read_only: true, max_rows: None, timeout_secs: None });
+        assert!(!q.contains("tok3n") && q.contains("select 1"));
+        let y = audit_detail(&Request::K8sApply { yaml: "kind: Secret\nstringData: {p: hunter2}".into(), namespace: None, dry_run: false, replace: false, force: false });
+        assert!(!y.contains("hunter2"));
+    }
 }
 
 // ------------------------------------------------------------------ browser streams (WebSocket)

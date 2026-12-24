@@ -216,6 +216,7 @@ impl Collector {
             k8s: None,
             containers: Vec::new(),
             pods: Vec::new(),
+            k8s_changes: Vec::new(),
             failed_services: None,
         }
     }

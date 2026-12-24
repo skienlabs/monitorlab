@@ -1,13 +1,13 @@
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { ChevronDown, CalendarClock, BellRing, Wrench, ChevronRight, Cog, Layers3, ScrollText, HardDrive, Layers, Network, RefreshCw, Sparkles, Activity, Cpu, SquareTerminal } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, CalendarClock, BellRing, Wrench, ChevronRight, Cog, Layers3, ScrollText, HardDrive, Layers, Network, RefreshCw, Sparkles, Activity, Cpu, SquareTerminal } from "lucide-react";
 import { api, openStream, rpc } from "../api";
 import { useAuth } from "../auth";
 import type { Metrics, Server } from "../types";
 import { ErrorBanner, Loading, Meter, Seg, Spinner, StatusChip, useLocalStorage, usePoll, Sorted } from "../components/ui";
-import { TimeChart } from "../components/Chart";
+import { ChartMark, TimeChart } from "../components/Chart";
 import { OsIcon, BrandIcon } from "../components/OsIcon";
-import { BigRing } from "../components/BigRing";
+import { Gauge, Spark } from "../components/Gauge";
 import { bytes, dateTime, duration, pct, rate, ratio } from "../format";
 import { ContainersTab, ImagesTab, NetworksTab, CleanupTab, VolumesTab } from "./DockerTabs";
 import { MssqlTab } from "./MssqlTab";
@@ -128,6 +128,35 @@ function OverviewTab({ s }: { s: Server }) {
     return { ts: outTs, ser: out };
   }, [data, live, range]);
   const col = (k: string) => ser[k] ?? [];
+  /** About 40 points of the visible range, for the small curves. */
+  const short = (k: string) => {
+    const a = col(k);
+    const n = Math.max(1, Math.ceil(a.length / 40));
+    const out: (number | null)[] = [];
+    for (let i = 0; i < a.length; i += n) {
+      const part = a.slice(i, i + n).filter((x): x is number => x != null);
+      out.push(part.length ? part.reduce((x, y) => x + y, 0) / part.length : null);
+    }
+    return out;
+  };
+  // What happened, on the charts: alerts, and changes in the cluster.
+  const { can } = useAuth();
+  const k8s = !!h?.capabilities.kubernetes && can("k8s.view");
+  const { data: marks } = usePoll<ChartMark[]>(
+    async () => {
+      const [al, ch] = await Promise.all([
+        api<Alert[]>(`/alerts?state=all&server=${encodeURIComponent(s.id)}&limit=100`).catch(() => [] as Alert[]),
+        k8s ? api<any[]>(`/servers/${s.id}/k8s/timeline?days=${range === "30d" ? 30 : range === "7d" ? 7 : 1}`).catch(() => []) : Promise.resolve([]),
+      ]);
+      return [
+        ...al.map((a) => ({ ts: a.started_at / 1000, text: a.message, kind: "alert" as const })),
+        ...ch.filter((c) => c.kind === "change" || (c.kind === "problem" && c.object === "Node")).slice(0, 60).map((c) => ({ ts: c.ts / 1000, text: `${c.name}: ${c.title}${c.detail ? `, ${c.detail}` : ""}`, kind: (c.kind === "problem" ? "problem" : "change") as "problem" | "change" })),
+      ];
+    },
+    [s.id, range, k8s],
+    60_000,
+  );
+  const sync = `srv-${s.id}`;
   /** Highest sample in the selected range, with the moment it happened. */
   const peakOf = (key: string | string[], fmt: (v: number) => string, labels?: string[]): ReactNode => {
     const keys = Array.isArray(key) ? key : [key];
@@ -140,7 +169,7 @@ function OverviewTab({ s }: { s: Server }) {
       if (bi < 0) return null;
       const d = new Date(ts[bi] * 1000);
       const when = day ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : d.toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-      return <span key={k}>{labels?.[n] ?? ""}<b>{fmt(a[bi] as number)}</b> <small>{when}</small></span>;
+      return <span key={k} title={when}>{labels?.[n] ?? ""}<b>{fmt(a[bi] as number)}</b> {keys.length === 1 && <small>{when}</small>}</span>;
     });
     if (parts.every((x) => x == null)) return undefined;
     return <>peak {parts}</>;
@@ -150,77 +179,71 @@ function OverviewTab({ s }: { s: Server }) {
 
   return (
     <div className="col" style={{ gap: 16 }}>
-      <div className="grid grid-4 kpi-grid">
-        <div className="card kpi kpi2" data-accent="cpu">
-          <div className="label"><Cpu size={16} /> CPU</div>
-          <div className="kpi-body">
-            <BigRing value={m?.cpu ?? 0} warn={85} crit={95} />
-            <div className="kpi-side">
-              <div className="value">{h?.cpu_cores ?? "—"}<small> cores</small></div>
+      <div className="band band-4">
+        <div data-accent="cpu">
+          <div className="lb"><Cpu size={16} /> CPU</div>
+          <div className="instr">
+            <Gauge value={m?.cpu ?? null} warn={85} crit={95} size={96} />
+            <div className="side">
+              <div className="big">{h?.cpu_cores ?? "—"}<small> {h?.cpu_cores === 1 ? "thread" : "threads"}</small></div>
               {m?.load ? (
-                <div className="chips">
-                  {["1m", "5m", "15m"].map((l, i) => (
-                    <span key={l} className="kchip" title={`Load average ${l}`}><b>{m.load![i]?.toFixed(2)}</b> {l}</span>
-                  ))}
-                </div>
-              ) : <div className="foot">Load average n/a on this OS</div>}
+                <div className="sub" title="Load average over 1, 5 and 15 minutes">load <b>{m.load.map((x) => x.toFixed(2)).join("  ")}</b></div>
+              ) : <div className="sub">No load average on this system</div>}
+              <Spark values={short("cpu")} color="var(--accent-cpu)" max={100} height={22} />
             </div>
           </div>
         </div>
-        <div className="card kpi kpi2" data-accent="mem">
-          <div className="label"><Layers size={16} /> Memory</div>
-          <div className="kpi-body">
-            <BigRing value={m ? ratio(m.mem_used, m.mem_total) : 0} warn={90} crit={95} />
-            <div className="kpi-side">
-              <div className="value">{m ? bytes(m.mem_used) : "—"}</div>
-              <div className="foot">of {m ? bytes(m.mem_total) : "—"}</div>
-              <div className="chips">
-                <span className="kchip">{m && m.swap_total > 0 ? <>swap <b>{bytes(m.swap_used)}</b> / {bytes(m.swap_total)}</> : "no swap"}</span>
-              </div>
+        <div data-accent="mem">
+          <div className="lb"><Layers size={16} /> Memory</div>
+          <div className="instr">
+            <Gauge value={m ? ratio(m.mem_used, m.mem_total) : null} warn={90} crit={95} size={96} />
+            <div className="side">
+              <div className="big">{m ? bytes(m.mem_used) : "—"}</div>
+              <div className="sub">of <b>{m ? bytes(m.mem_total) : "—"}</b>{m && m.swap_total > 0 ? <>, swap <b>{bytes(m.swap_used)}</b></> : ", no swap"}</div>
+              <Spark values={short("mem_pct")} color="var(--accent-mem)" max={100} height={22} />
             </div>
           </div>
         </div>
-        <div className="card kpi kpi2" data-accent="net">
-          <div className="label"><Network size={16} /> Network</div>
-          <div className="net-rows">
-            <div className="net-row down"><span className="arrow">↓</span><span className="value">{rate(m?.net_rx_bps)}</span><span className="foot">in</span></div>
-            <div className="net-row up"><span className="arrow">↑</span><span className="value">{rate(m?.net_tx_bps)}</span><span className="foot">out</span></div>
+        <div data-accent="net">
+          <div className="lb"><Network size={16} /> Network</div>
+          <div className="duo">
+            <div title="Received"><ArrowDown size={16} color="var(--accent-net)" aria-label="Received" /><span className="v">{rate(m?.net_rx_bps)}</span><Spark values={short("net_rx")} color="var(--accent-net)" height={26} /></div>
+            <div title="Sent"><ArrowUp size={16} color="var(--series-2)" aria-label="Sent" /><span className="v">{rate(m?.net_tx_bps)}</span><Spark values={short("net_tx")} color="var(--series-2)" height={26} /></div>
           </div>
-          <div className="foot">Physical interfaces only</div>
+          <div className="sub" style={{ marginTop: 6 }}>Physical interfaces only</div>
         </div>
-        <div className="card kpi kpi2" data-accent="up">
-          <div className="label"><Activity size={16} /> Uptime</div>
-          <div className="value big">{duration(m?.uptime)}</div>
-          <div className="chips">
-            {m && <span className="kchip"><b>{m.process_count}</b> processes</span>}
-            <span className="kchip">since <b>{h ? dateTime(h.boot_time * 1000) : "—"}</b></span>
-          </div>
+        <div data-accent="up">
+          <div className="lb"><Activity size={16} /> Uptime</div>
+          <div className="big" style={{ margin: "8px 0 4px", fontSize: 34 }}>{duration(m?.uptime)}</div>
+          <div className="sub">since <b>{h ? dateTime(h.boot_time * 1000) : "—"}</b></div>
+          <div className="sub"><b>{m?.process_count ?? "—"}</b> processes</div>
         </div>
       </div>
 
       <div className="row">
-        <h2 className="grow">History</h2>
+        <h2>History</h2>
+        <span className="small faint grow">Drag across a chart to zoom, double-click to go back</span>
         <Seg<Range> value={range} onChange={setRange} options={RANGES.map((r) => ({ value: r, label: r }))} />
       </div>
 
       <div className="grid grid-2 chart-grid">
         <ChartCard title="CPU usage" accent="cpu" peak={peakOf("cpu", pctFmt)} now={pct(m?.cpu)}>
-          <TimeChart ts={ts} series={[{ label: "CPU", values: col("cpu"), color: "--accent-cpu" }]} fmt={pctFmt} yMax={100} />
+          <TimeChart ts={ts} series={[{ label: "CPU", values: col("cpu"), color: "--accent-cpu" }]} fmt={pctFmt} yMax={100} thresholds={{ warn: 85, crit: 95 }} sync={sync} marks={marks ?? undefined} />
         </ChartCard>
         <ChartCard title="Memory usage" accent="mem" peak={peakOf("mem_pct", pctFmt)} now={m ? pct(ratio(m.mem_used, m.mem_total)) : "—"}>
-          <TimeChart ts={ts} series={[{ label: "Memory", values: col("mem_pct"), color: "--accent-mem", detail: col("mem_used").map((v) => (v == null ? null : bytes(v))) }]} fmt={pctFmt} yMax={100} />
+          <TimeChart ts={ts} series={[{ label: "Memory", values: col("mem_pct"), color: "--accent-mem", detail: col("mem_used").map((v) => (v == null ? null : bytes(v))) }]} fmt={pctFmt} yMax={100} thresholds={{ warn: 90, crit: 95 }} sync={sync} marks={marks ?? undefined} />
         </ChartCard>
         {hasMssql && (
           <>
             <ChartCard title="SQL Server CPU" accent="sql" peak={peakOf("mssql_cpu", pctFmt)} now={pct(m?.mssql?.instances.reduce((a, i) => a + i.cpu, 0))}>
-              <TimeChart ts={ts} series={[{ label: "SQL Server", values: col("mssql_cpu"), color: "--accent-sql" }]} fmt={pctFmt} yMax={100} />
+              <TimeChart ts={ts} series={[{ label: "SQL Server", values: col("mssql_cpu"), color: "--accent-sql" }]} fmt={pctFmt} yMax={100} sync={sync} />
             </ChartCard>
             <ChartCard title="SQL Server memory" accent="sql" peak={peakOf("mssql_mem", bytesFmt)} now={bytes(m?.mssql?.instances.reduce((a, i) => a + i.mem, 0))}>
-              <TimeChart ts={ts} series={[{ label: "SQL Server", values: col("mssql_mem"), color: "--accent-sql" }]} fmt={bytesFmt} minTop={1048576} />
+              <TimeChart ts={ts} series={[{ label: "SQL Server", values: col("mssql_mem"), color: "--accent-sql" }]} fmt={bytesFmt} minTop={1048576} sync={sync} />
             </ChartCard>
           </>
         )}
-        <ChartCard title="Network throughput" accent="net" defaultOpen={false} peak={peakOf(["net_rx", "net_tx"], rateFmt, ["↓ ", "↑ "])} now={<span style={{ fontSize: 15 }}>↓ {rate(m?.net_rx_bps)} · ↑ {rate(m?.net_tx_bps)}</span>}>
+        <ChartCard title="Network throughput" accent="net" defaultOpen={false} peak={peakOf(["net_rx", "net_tx"], rateFmt, ["↓ ", "↑ "])} now={<span style={{ fontSize: 15 }}>↓ {rate(m?.net_rx_bps)}&ensp;↑ {rate(m?.net_tx_bps)}</span>}>
           <TimeChart
             ts={ts}
             series={[
@@ -229,9 +252,10 @@ function OverviewTab({ s }: { s: Server }) {
             ]}
             fmt={rateFmt}
             minTop={1024}
+            sync={sync}
           />
         </ChartCard>
-        <ChartCard title="Disk I/O" accent="disk" defaultOpen={false} peak={peakOf(["disk_read", "disk_write"], rateFmt, ["R ", "W "])} now={<span style={{ fontSize: 15 }}>R {rate(m?.disk_read_bps)} · W {rate(m?.disk_write_bps)}</span>}>
+        <ChartCard title="Disk I/O" accent="disk" defaultOpen={false} peak={peakOf(["disk_read", "disk_write"], rateFmt, ["R ", "W "])} now={<span style={{ fontSize: 15 }}>R {rate(m?.disk_read_bps)}&ensp;W {rate(m?.disk_write_bps)}</span>}>
           <TimeChart
             ts={ts}
             series={[
@@ -240,15 +264,16 @@ function OverviewTab({ s }: { s: Server }) {
             ]}
             fmt={rateFmt}
             minTop={1024}
+            sync={sync}
           />
         </ChartCard>
         {hasIis && (
           <>
             <ChartCard title="IIS worker CPU" accent="docker" defaultOpen={false} peak={peakOf("iis_cpu", pctFmt)} now={pct(m?.iis?.worker_cpu)}>
-              <TimeChart ts={ts} series={[{ label: "w3wp", values: col("iis_cpu"), color: "--accent-docker" }]} fmt={pctFmt} yMax={100} />
+              <TimeChart ts={ts} series={[{ label: "w3wp", values: col("iis_cpu"), color: "--accent-docker" }]} fmt={pctFmt} yMax={100} sync={sync} />
             </ChartCard>
             <ChartCard title="IIS worker memory" accent="docker" defaultOpen={false} peak={peakOf("iis_mem", bytesFmt)} now={bytes(m?.iis?.worker_mem)}>
-              <TimeChart ts={ts} series={[{ label: "w3wp", values: col("iis_mem"), color: "--accent-docker" }]} fmt={bytesFmt} minTop={1048576} />
+              <TimeChart ts={ts} series={[{ label: "w3wp", values: col("iis_mem"), color: "--accent-docker" }]} fmt={bytesFmt} minTop={1048576} sync={sync} />
             </ChartCard>
           </>
         )}
@@ -403,6 +428,29 @@ function ProcessesCard({ id, online }: { id: string; online: boolean }) {
   );
 }
 
+const GROUPS: { key: string; label: string; icon: ReactNode; keys: string[] }[] = [
+  { key: "docker", label: "Docker", icon: <BrandIcon brand="docker" size={17} />, keys: ["containers", "images", "volumes", "networks", "stacks", "cleanup"] },
+  { key: "system", label: "System", icon: <Cog size={17} />, keys: ["services", "schedule", "syslogs"] },
+];
+
+/** What is wrong, one line each. Long lists stay out of the way until they are opened. */
+function Reasons({ list, critical, brief, link }: { list: string[]; critical: boolean; brief: boolean; link: (r: string) => (() => void) | null }) {
+  const [all, setAll] = useState(false);
+  const show = all ? list : list.slice(0, brief ? 1 : 4);
+  const hidden = list.length - show.length;
+  return (
+    <div className={`banner reasons ${critical ? "crit" : "warn"}`}>
+      <ul>
+        {show.map((r) => {
+          const go = link(r);
+          return <li key={r} className={all ? "" : "one"} title={r}>{go ? <button className="lnk" onClick={go}>{r}</button> : r}</li>;
+        })}
+      </ul>
+      {(all || hidden > 0 || list.some((r) => r.length > 150)) && <button className="btn sm" onClick={() => setAll((a) => !a)}>{all ? "Less" : hidden > 0 ? `${hidden} more` : "Show all"}</button>}
+    </div>
+  );
+}
+
 export function ServerPage() {
   const { id = "" } = useParams();
   const [params, setParams] = useSearchParams();
@@ -437,7 +485,17 @@ export function ServerPage() {
 
   const tab = tabs.some((t) => t.key === params.get("tab")) ? params.get("tab")! : "overview";
   const setTab = (k: string) => setParams(k === "overview" ? {} : { tab: k }, { replace: true });
+  // Related sections share one tab, with a second row below it.
+  const top: { key: string; label: string; icon: ReactNode; items: typeof tabs }[] = [];
+  for (const t of tabs) {
+    const g = GROUPS.find((g) => g.keys.includes(t.key));
+    const at = g && top.find((x) => x.key === g.key);
+    if (at) at.items.push(t);
+    else top.push(g ? { key: g.key, label: g.label, icon: g.icon, items: [t] } : { key: t.key, label: t.label, icon: t.icon, items: [t] });
+  }
+  const cur = top.find((g) => g.items.some((i) => i.key === tab));
   const m = s.latest;
+  const caps = s.hello?.capabilities;
 
   return (
     <div className="page">
@@ -448,16 +506,16 @@ export function ServerPage() {
             <ChevronRight size={14} />
             <span>{s.name}</span>
           </div>
-          <div className="row wrap" style={{ gap: 14 }}>
-            <div className="os" style={{ width: 44, height: 44, borderRadius: 14, background: "var(--surface-2)", display: "grid", placeItems: "center", color: "var(--text-2)" }}>
-              <OsIcon os={s.hello?.os} size={22} />
+          <div className="row srv-title" style={{ gap: 14 }}>
+            <div className="os" style={{ flex: "none", width: 40, height: 40, borderRadius: 8, background: "var(--surface-2)", display: "grid", placeItems: "center", color: "var(--text-2)" }}>
+              <OsIcon os={s.hello?.os} name={s.hello?.os_name} size={24} />
             </div>
-            <div>
-              <h1>{s.name}</h1>
+            <div style={{ minWidth: 0 }}>
+              <h1 style={{ overflowWrap: "anywhere" }}>{s.name}</h1>
               <div className="sub small">
-                {s.hello ? `${s.hello.hostname} · ${s.hello.os_name}` : "No agent data yet"}
-                {m?.docker && ` · ${m.docker.running} of ${m.docker.total} containers running`}
-                {m?.k8s && ` · ${m.k8s.pods_running}/${m.k8s.pods} pods running`}
+                {s.hello ? `${s.hello.hostname}, ${s.hello.os_name}` : "No agent data yet"}
+                {m?.docker && `, ${m.docker.running} of ${m.docker.total} containers running`}
+                {m?.k8s && `, ${m.k8s.pods_running} of ${m.k8s.pods} pods running`}
               </div>
             </div>
             <StatusChip status={s.status} />
@@ -478,23 +536,34 @@ export function ServerPage() {
         </div>
       )}
       {s.reasons.length > 0 && (
-        <div className={`banner ${s.status === "critical" ? "crit" : "warn"}`} style={{ marginBottom: 16 }}>
-          {s.reasons.join(" · ")}
-          {tabs.some((t) => t.key === "services") && s.reasons.some((r) => r.includes("service(s) failed")) && (
-            <> · <a href="#" onClick={(e) => { e.preventDefault(); setParams({ tab: "services", f: "failed" }, { replace: true }); }}>Review in Services</a></>
-          )}
-        </div>
+        <Reasons
+          list={s.reasons}
+          critical={s.status === "critical"}
+          brief={tab !== "overview"}
+          link={(r) =>
+            r.includes("service(s) failed") && tabs.some((t) => t.key === "services") ? () => setParams({ tab: "services", f: "failed" }, { replace: true })
+              : /Kubernetes|too much memory|TLS certificate/.test(r) && tabs.some((t) => t.key === "k8s") && (caps?.k8s_level ?? 0) >= 2 ? () => setParams({ tab: "k8s", k: "health" }, { replace: true })
+              : null
+          }
+        />
       )}
 
       <div className="tabs" role="tablist">
-        {tabs.map((t) => (
-          <button key={t.key} className={tab === t.key ? "on" : ""} onClick={() => setTab(t.key)} role="tab" aria-selected={tab === t.key}>
-            {t.icon}
-            {t.label}
-            {t.key === "containers" && m?.docker && <span className="badge">{m.docker.total}</span>}
+        {top.map((g) => (
+          <button key={g.key} className={g === cur ? "on" : ""} onClick={() => g !== cur && setTab(g.items[0].key)} role="tab" aria-selected={g === cur}>
+            {g.items.length === 1 ? g.items[0].icon : g.icon}
+            {g.items.length === 1 ? g.items[0].label : g.label}
+            {g.key === "docker" && m?.docker && <span className="badge">{m.docker.running}</span>}
           </button>
         ))}
       </div>
+      {cur && cur.items.length > 1 && (
+        <div className="subtabs" role="tablist" aria-label={cur.label}>
+          {cur.items.map((t) => (
+            <button key={t.key} className={tab === t.key ? "on" : ""} onClick={() => setTab(t.key)} role="tab" aria-selected={tab === t.key}>{t.label}</button>
+          ))}
+        </div>
+      )}
 
       {tab === "overview" && <OverviewTab s={s} />}
       {tab === "containers" && <ContainersTab s={s} />}

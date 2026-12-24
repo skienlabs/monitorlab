@@ -106,6 +106,12 @@ pub struct Capabilities {
     /// The agent can be restarted from the hub.
     #[serde(default)]
     pub restart: bool,
+    /// Kubernetes feature level: 0 = lists and basic actions (agents before 1.4), 2 = explorer, YAML, Helm, checks…
+    #[serde(default)]
+    pub k8s_level: u32,
+    /// SQL Server databases can be browsed and queried with a SQL login.
+    #[serde(default)]
+    pub sql_client: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -172,6 +178,9 @@ pub struct MetricsSample {
     /// Per-pod usage from metrics-server (sent about every 60 s; empty otherwise).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pods: Vec<PodUsage>,
+    /// Changes noticed in the cluster since the last sample that carried any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub k8s_changes: Vec<K8sChange>,
     /// systemd units in the failed state / automatic Windows services that are stopped.
     /// `None` = not checked in this sample.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -290,6 +299,39 @@ pub struct K8sSummary {
     /// `namespace/name: reason`, at most 10.
     #[serde(default)]
     pub failing: Vec<String>,
+    /// Pods with a container killed for exceeding its memory limit in the last 15 minutes (`namespace/name`).
+    #[serde(default)]
+    pub oom_killed: Vec<String>,
+    /// Persistent volumes that are 85 % full or more.
+    #[serde(default)]
+    pub volumes: Vec<VolumeFill>,
+    /// TLS secrets whose certificate expires within 21 days: (`namespace/name`, unix ms).
+    #[serde(default)]
+    pub certs: Vec<(String, i64)>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct VolumeFill {
+    /// `namespace/claim`
+    pub name: String,
+    pub used: u64,
+    pub capacity: u64,
+}
+
+/// One entry of the cluster's change timeline.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct K8sChange {
+    pub ts: i64,
+    /// change | problem | recovered | created | deleted
+    pub kind: String,
+    #[serde(default)]
+    pub namespace: String,
+    /// Deployment, StatefulSet, DaemonSet, Pod, Node …
+    pub object: String,
+    pub name: String,
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -453,6 +495,148 @@ pub enum Request {
     /// Requests, limits and usage per namespace.
     K8sNamespaceUsage,
     K8sCronJobTrigger { namespace: String, name: String },
+    K8sCronJobSuspend { namespace: String, name: String, suspend: bool },
+    /// Every resource type the API server knows, custom resources included.
+    K8sApiResources,
+    /// Any resource as the table `kubectl get` prints.
+    K8sList {
+        #[serde(default)]
+        group: String,
+        version: String,
+        resource: String,
+        #[serde(default)]
+        namespace: Option<String>,
+        /// Label selector, e.g. `app=web`.
+        #[serde(default)]
+        selector: Option<String>,
+    },
+    /// One object as YAML. Secret and ConfigMap values are hidden unless `reveal`.
+    K8sObject {
+        #[serde(default)]
+        group: String,
+        version: String,
+        resource: String,
+        #[serde(default)]
+        namespace: Option<String>,
+        name: String,
+        #[serde(default)]
+        reveal: bool,
+    },
+    /// Apply one or more YAML documents (server-side apply), or replace existing objects (the editor's Save).
+    K8sApply {
+        yaml: String,
+        /// Namespace for documents that do not name one.
+        #[serde(default)]
+        namespace: Option<String>,
+        #[serde(default)]
+        dry_run: bool,
+        /// Update with exactly this content (keeps the resourceVersion check) instead of merging.
+        #[serde(default)]
+        replace: bool,
+        /// Take over fields managed by another tool.
+        #[serde(default)]
+        force: bool,
+    },
+    K8sDelete {
+        #[serde(default)]
+        group: String,
+        version: String,
+        resource: String,
+        #[serde(default)]
+        namespace: Option<String>,
+        name: String,
+        /// Skip the graceful shutdown period.
+        #[serde(default)]
+        force: bool,
+    },
+    K8sRolloutHistory { kind: K8sKind, namespace: String, name: String },
+    K8sRollback { kind: K8sKind, namespace: String, name: String, revision: i64 },
+    K8sRolloutPause { namespace: String, name: String, paused: bool },
+    K8sSetImage { kind: K8sKind, namespace: String, name: String, container: String, image: String },
+    /// Cordon a node and evict its pods, respecting disruption budgets.
+    K8sDrain {
+        name: String,
+        /// Also evict pods that no controller will recreate.
+        #[serde(default)]
+        force: bool,
+    },
+    /// Problems and good-practice findings across the cluster.
+    K8sHealth {
+        #[serde(default)]
+        namespace: Option<String>,
+    },
+    /// How ingresses, services, workloads, pods and volumes of a namespace connect.
+    K8sTopology { namespace: String },
+    /// Real usage of persistent volumes, from the kubelets.
+    K8sVolumes,
+    /// Add a temporary debug container to a running pod; returns its name.
+    K8sDebug {
+        namespace: String,
+        name: String,
+        image: String,
+        #[serde(default)]
+        target: Option<String>,
+    },
+    /// Sign in to SQL Server with a SQL login. The agent keeps the connection (and password) in memory
+    /// only, for 30 minutes after its last use, and returns a session id for the calls below.
+    SqlLogin {
+        /// Empty = this server.
+        #[serde(default)]
+        host: String,
+        #[serde(default)]
+        port: Option<u16>,
+        /// Named instance; its port is asked from SQL Server Browser.
+        #[serde(default)]
+        instance: Option<String>,
+        user: String,
+        password: String,
+    },
+    SqlLogout { session: String },
+    /// Databases with size, state and last backup.
+    SqlDatabases { session: String },
+    /// Tables, views, procedures and functions of a database.
+    SqlObjects { session: String, database: String },
+    /// Columns, keys, indexes and definition of one object.
+    SqlObject { session: String, database: String, schema: String, name: String },
+    SqlQuery {
+        session: String,
+        database: String,
+        sql: String,
+        /// Refuse statements that change anything and roll back whatever the batch did.
+        #[serde(default = "default_true")]
+        read_only: bool,
+        #[serde(default)]
+        max_rows: Option<u32>,
+        #[serde(default)]
+        timeout_secs: Option<u32>,
+    },
+    /// Running requests, blocking and the most expensive queries.
+    SqlActivity { session: String },
+    HelmReleases,
+    /// Revisions, notes and chart details. Values and manifest only with `reveal`: they can hold passwords.
+    HelmRelease {
+        namespace: String,
+        name: String,
+        #[serde(default)]
+        revision: Option<i64>,
+        #[serde(default)]
+        reveal: bool,
+    },
+    HelmRollback { namespace: String, name: String, revision: i64 },
+    HelmUninstall { namespace: String, name: String },
+    /// `helm upgrade --install`.
+    HelmInstall {
+        namespace: String,
+        name: String,
+        /// Chart name (with `repo`), `oci://…` or a chart archive URL.
+        chart: String,
+        #[serde(default)]
+        repo: String,
+        #[serde(default)]
+        version: String,
+        #[serde(default)]
+        values: String,
+    },
     /// Services: systemd units (Linux) or Windows services.
     ServicesList,
     ServiceAction { name: String, action: ServiceActionKind },
@@ -566,6 +750,33 @@ impl Request {
             Request::K8sNodeDetail { .. } => "k8s_node_detail",
             Request::K8sNamespaceUsage => "k8s_namespace_usage",
             Request::K8sCronJobTrigger { .. } => "k8s_cronjob_trigger",
+            Request::K8sCronJobSuspend { .. } => "k8s_cronjob_suspend",
+            Request::K8sApiResources => "k8s_api_resources",
+            Request::K8sList { .. } => "k8s_list",
+            Request::K8sObject { .. } => "k8s_object",
+            Request::K8sApply { .. } => "k8s_apply",
+            Request::K8sDelete { .. } => "k8s_delete",
+            Request::K8sRolloutHistory { .. } => "k8s_rollout_history",
+            Request::K8sRollback { .. } => "k8s_rollback",
+            Request::K8sRolloutPause { .. } => "k8s_rollout_pause",
+            Request::K8sSetImage { .. } => "k8s_set_image",
+            Request::K8sDrain { .. } => "k8s_drain",
+            Request::K8sHealth { .. } => "k8s_health",
+            Request::K8sTopology { .. } => "k8s_topology",
+            Request::K8sVolumes => "k8s_volumes",
+            Request::K8sDebug { .. } => "k8s_debug",
+            Request::SqlLogin { .. } => "sql_login",
+            Request::SqlLogout { .. } => "sql_logout",
+            Request::SqlDatabases { .. } => "sql_databases",
+            Request::SqlObjects { .. } => "sql_objects",
+            Request::SqlObject { .. } => "sql_object",
+            Request::SqlQuery { .. } => "sql_query",
+            Request::SqlActivity { .. } => "sql_activity",
+            Request::HelmReleases => "helm_releases",
+            Request::HelmRelease { .. } => "helm_release",
+            Request::HelmRollback { .. } => "helm_rollback",
+            Request::HelmUninstall { .. } => "helm_uninstall",
+            Request::HelmInstall { .. } => "helm_install",
             Request::ServicesList => "services_list",
             Request::ServiceAction { .. } => "service_action",
             Request::ScheduleList => "schedule_list",
@@ -666,6 +877,16 @@ pub enum StreamRequest {
         #[serde(default)]
         previous: bool,
     },
+    /// Logs of every pod of a workload merged into one (lines carry `src` = pod).
+    K8sWorkloadLogs {
+        workload: K8sKind,
+        namespace: String,
+        name: String,
+        #[serde(default = "default_tail")]
+        tail: u32,
+        #[serde(default)]
+        since: Option<i64>,
+    },
     /// All containers of a compose stack merged into one log (lines carry `src`).
     StackLogs {
         project: String,
@@ -741,6 +962,7 @@ impl StreamRequest {
             StreamRequest::ContainerStatsAll { .. } => "container_stats_all",
             StreamRequest::K8sPodLogs { .. } => "k8s_pod_logs",
             StreamRequest::K8sPodExec { .. } => "k8s_pod_exec",
+            StreamRequest::K8sWorkloadLogs { .. } => "k8s_workload_logs",
             StreamRequest::HostShell { .. } => "host_shell",
             StreamRequest::StackLogs { .. } => "stack_logs",
             StreamRequest::SystemLogs { .. } => "system_logs",

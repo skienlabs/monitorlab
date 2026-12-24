@@ -19,6 +19,7 @@ pub struct AppState {
     pub reg: Registry,
     pub tls: Option<TlsInfo>,
     pub throttle: Throttle,
+    pub tasks: crate::tasks::Tasks,
     pub rules: RwLock<crate::alerts::AlertRules>,
     /// Product name shown in the UI and notifications (editable by administrators).
     pub brand: RwLock<String>,

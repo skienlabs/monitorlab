@@ -1,3 +1,4 @@
+import { startTask } from "../tasks";
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -178,6 +179,7 @@ export function useContainerActions(serverId: string, reload: () => void) {
         confirm: "Recreate",
         danger: true,
         option: "Pull the latest version of the image first",
+        background: after ? undefined : (pull) => ({ serverId, label: `Recreate ${c.name}`, steps: [{ op: "docker_container_recreate", id: c.id, pull }] }),
         action: (pull) =>
           rpc<{ id: string; pulled: boolean; image_changed: boolean }>(serverId, { op: "docker_container_recreate", id: c.id, pull }).then((r) => {
             reload();
@@ -190,44 +192,31 @@ export function useContainerActions(serverId: string, reload: () => void) {
 }
 
 export type BulkAction = "start" | "stop" | "restart" | "pause" | "unpause" | "kill" | "remove";
-const BULK_LABEL: Record<BulkAction, [string, string]> = {
-  start: ["Start", "started"],
-  stop: ["Stop", "stopped"],
-  restart: ["Restart", "restarted"],
-  pause: ["Pause", "paused"],
-  unpause: ["Resume", "resumed"],
-  kill: ["Kill", "killed"],
-  remove: ["Remove", "removed"],
+const BULK_LABEL: Record<BulkAction, [string]> = {
+  start: ["Start"],
+  stop: ["Stop"],
+  restart: ["Restart"],
+  pause: ["Pause"],
+  unpause: ["Resume"],
+  kill: ["Kill"],
+  remove: ["Remove"],
 };
 
-/** Run one action on many containers (4 at a time) and report how it went. */
-export function useBulkActions(serverId: string, reload: () => void) {
+/** Run one action on many containers, 4 at a time, as a background task. */
+export function useBulkActions(serverId: string) {
   const confirm = useConfirm();
   const toast = useToast();
-  const exec = async (list: Pick<Container, "id" | "name">[], a: BulkAction, force = false) => {
-    const failed: string[] = [];
-    const queue = [...list];
-    const worker = async () => {
-      for (let c = queue.shift(); c; c = queue.shift()) {
-        try {
-          if (a === "remove") await rpc(serverId, { op: "docker_container_remove", id: c.id, force, volumes: false });
-          else await rpc(serverId, { op: "docker_container_action", id: c.id, action: a });
-        } catch (e: any) {
-          failed.push(`${c.name}: ${e.message}`);
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(4, list.length) }, worker));
-    reload();
-    const ok = list.length - failed.length;
-    if (failed.length) toast(`${ok} of ${list.length} ${BULK_LABEL[a][1]}. Failed: ${failed.join("; ")}`, true);
-    else toast(`${ok} container${ok === 1 ? "" : "s"} ${BULK_LABEL[a][1]}`);
-  };
+  const spec = (list: Pick<Container, "id" | "name">[], a: BulkAction, force = false) => ({
+    serverId,
+    label: `${BULK_LABEL[a][0]} ${list.length === 1 ? list[0].name : plural(list.length, "container")}`,
+    steps: list.map((c) => (a === "remove" ? { op: "docker_container_remove", id: c.id, force, volumes: false } : { op: "docker_container_action", id: c.id, action: a })),
+    parallel: 4,
+  });
   return (list: Pick<Container, "id" | "name">[], a: BulkAction, done?: () => void) => {
     const names = list.map((c) => c.name);
     const shown = names.slice(0, 8).join(", ") + (names.length > 8 ? ` and ${names.length - 8} more` : "");
     if (a === "start" || a === "unpause") {
-      void exec(list, a).then(done);
+      startTask(spec(list, a)).then(done, (e) => toast(e.message, true));
       return;
     }
     const danger = a === "kill" || a === "remove";
@@ -238,7 +227,10 @@ export function useBulkActions(serverId: string, reload: () => void) {
       danger,
       option: a === "remove" ? "Force-remove running containers" : undefined,
       typeToConfirm: a === "remove" && list.length > 1 ? `remove ${list.length}` : undefined,
-      action: (opt) => exec(list, a, opt).then(done),
+      background: (opt) => {
+        done?.();
+        return spec(list, a, opt);
+      },
     });
   };
 }
@@ -422,7 +414,7 @@ export function ContainersTab({ s }: { s: Server }) {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [renaming, setRenaming] = useState<Container | null>(null);
   const actions = useContainerActions(s.id, reload);
-  const bulk = useBulkActions(s.id, reload);
+  const bulk = useBulkActions(s.id);
   const canSelect = can("containers.control") || can("containers.delete");
   const live = useContainerLive(s.id, s.online);
 
@@ -631,23 +623,10 @@ export function ImagesTab({ s }: { s: Server }) {
       confirm: "Delete",
       danger: true,
       option: "Force (remove even if used by stopped containers)",
-      action: async (force) => {
-        let ok = 0;
-        const failed: string[] = [];
-        for (const i of picked) {
-          try {
-            await rpc(s.id, { op: "docker_image_remove", id: i.id, force });
-            ok++;
-          } catch (e: any) {
-            failed.push(`${i.tags[0] ?? shortId(i.id)}: ${e.message}`);
-          }
-        }
+      background: (force) => {
         bulk.clear();
-        reload();
-        if (failed.length) throw new Error(`Deleted ${ok}, ${failed.length} failed. ${failed[0]}`);
-        return { ok };
+        return { serverId: s.id, label: `Delete ${plural(picked.length, "image")}`, steps: picked.map((i) => ({ op: "docker_image_remove", id: i.id, force })), parallel: 2 };
       },
-      success: (r: any) => `Deleted ${r?.ok ?? picked.length} images`,
     });
   const unusedSize = unused.reduce((a, i) => a + i.size, 0);
 
@@ -664,7 +643,7 @@ export function ImagesTab({ s }: { s: Server }) {
 
   return (
     <div>
-      {dlg === "pull" && <PullImageDialog serverId={s.id} onClose={() => setDlg(null)} onDone={reload} />}
+      {dlg === "pull" && <PullImageDialog serverId={s.id} onClose={() => setDlg(null)} />}
       {typeof dlg === "object" && dlg && <NewContainerDialog serverId={s.id} image={dlg.run} onClose={() => setDlg(null)} onDone={reload} />}
       <Toolbar onRefresh={reload} loading={loading}>
         <SearchBox value={q} onChange={setQ} placeholder="Filter by tag" />
@@ -679,8 +658,7 @@ export function ImagesTab({ s }: { s: Server }) {
                 body: `Deletes every image not used by any container (${unused.length} images, about ${bytes(unusedSize)}). They can be pulled again later.`,
                 confirm: "Remove unused",
                 danger: true,
-                action: () => rpc(s.id, { op: "docker_prune", target: "images_unused" }).finally(reload),
-                success: (r) => `Removed ${r.deleted} images, reclaimed ${bytes(r.space_reclaimed)}`,
+                background: () => ({ serverId: s.id, label: "Remove unused images", steps: [{ op: "docker_prune", target: "images_unused" }] }),
               })
             }
           >
@@ -783,23 +761,10 @@ export function VolumesTab({ s }: { s: Server }) {
       confirm: "Delete",
       danger: true,
       typeToConfirm: "delete",
-      action: async () => {
-        let ok = 0;
-        const failed: string[] = [];
-        for (const v of picked) {
-          try {
-            await rpc(s.id, { op: "docker_volume_remove", name: v.name });
-            ok++;
-          } catch (e: any) {
-            failed.push(`${v.name}: ${e.message}`);
-          }
-        }
+      background: () => {
         bulk.clear();
-        reload();
-        if (failed.length) throw new Error(`Deleted ${ok}, ${failed.length} failed. ${failed[0]}`);
-        return { ok };
+        return { serverId: s.id, label: `Delete ${plural(picked.length, "volume")}`, steps: picked.map((v) => ({ op: "docker_volume_remove", name: v.name })), parallel: 2 };
       },
-      success: (r: any) => `Deleted ${r?.ok ?? picked.length} volumes`,
     });
 
   return (
@@ -826,8 +791,7 @@ export function VolumesTab({ s }: { s: Server }) {
                 confirm: "Delete volumes",
                 danger: true,
                 typeToConfirm: "delete volumes",
-                action: () => rpc(s.id, { op: "docker_prune", target: "volumes" }).finally(reload),
-                success: (r) => `Deleted ${r.deleted} volumes, reclaimed ${bytes(r.space_reclaimed)}`,
+                background: () => ({ serverId: s.id, label: "Delete unused volumes", steps: [{ op: "docker_prune", target: "volumes" }] }),
               })
             }
           >
@@ -933,8 +897,7 @@ export function NetworksTab({ s }: { s: Server }) {
                 body: `Removes ${plural(unused, "custom network")} with no containers attached.`,
                 confirm: "Remove",
                 danger: true,
-                action: () => rpc(s.id, { op: "docker_prune", target: "networks" }).finally(reload),
-                success: (r) => `Removed ${r.deleted} networks`,
+                background: () => ({ serverId: s.id, label: "Remove unused networks", steps: [{ op: "docker_prune", target: "networks" }] }),
               })
             }
           >
@@ -1019,6 +982,15 @@ interface Df {
   details: { images: any[]; containers: any[]; volumes: any[]; build_cache: any[] };
 }
 
+const PRUNE_LABEL: Record<string, string> = {
+  build_cache: "Clear build cache",
+  images_dangling: "Remove dangling images",
+  images_unused: "Remove unused images",
+  containers: "Remove stopped containers",
+  volumes: "Delete unused volumes",
+  networks: "Remove unused networks",
+};
+
 export function CleanupTab({ s }: { s: Server }) {
   const { can } = useAuth();
   const confirm = useConfirm();
@@ -1036,8 +1008,7 @@ export function CleanupTab({ s }: { s: Server }) {
       confirm: "Clean up",
       danger,
       typeToConfirm,
-      action: () => rpc(s.id, { op: "docker_prune", target }).finally(reload),
-      success: (r) => `Removed ${r.deleted} item(s), reclaimed ${bytes(r.space_reclaimed)}`,
+      background: () => ({ serverId: s.id, label: PRUNE_LABEL[target] ?? title, steps: [{ op: "docker_prune", target }] }),
     });
   const cleanup = can("docker.cleanup");
 
@@ -1047,7 +1018,7 @@ export function CleanupTab({ s }: { s: Server }) {
       label: "Images",
       icon: <Layers size={18} />,
       color: "--series-1",
-      desc: `${data.images.count} images · ${data.images.active} in use`,
+      desc: `${plural(data.images.count, "image")}, ${data.images.active} in use`,
       actions: cleanup && (
         <>
           <button className="btn sm outlined" onClick={() => prune("images_dangling", "Remove dangling images?", "Removes untagged image layers left behind by rebuilds. Safe for running workloads.")}>
@@ -1064,7 +1035,7 @@ export function CleanupTab({ s }: { s: Server }) {
       label: "Containers",
       icon: <Box size={18} />,
       color: "--series-2",
-      desc: `${data.containers.count} containers · ${data.containers.active} running`,
+      desc: `${plural(data.containers.count, "container")}, ${data.containers.active} running`,
       actions: cleanup && (
         <button className="btn sm tonal" onClick={() => prune("containers", "Remove stopped containers?", "Deletes every container that is not running, including their logs.", true)}>
           Remove stopped
@@ -1076,7 +1047,7 @@ export function CleanupTab({ s }: { s: Server }) {
       label: "Local volumes",
       icon: <HardDrive size={18} />,
       color: "--series-3",
-      desc: `${data.volumes.count} volumes · ${data.volumes.active} in use`,
+      desc: `${plural(data.volumes.count, "volume")}, ${data.volumes.active} in use`,
       actions: cleanup && (
         <button
           className="btn sm tonal"
@@ -1099,7 +1070,7 @@ export function CleanupTab({ s }: { s: Server }) {
       label: "Build cache",
       icon: <Hammer size={18} />,
       color: "--text-3",
-      desc: `${data.build_cache.count} entries · ${data.build_cache.active} in use`,
+      desc: `${plural(data.build_cache.count, "entry", "entries")}, ${data.build_cache.active} in use`,
       actions: cleanup && (
         <button className="btn sm tonal" onClick={() => prune("build_cache", "Clear build cache?", "Removes all unused BuildKit cache. The next image builds will be slower once.")}>
           Clear cache

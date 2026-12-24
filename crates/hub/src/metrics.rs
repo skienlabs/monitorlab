@@ -134,6 +134,9 @@ pub async fn maintenance_loop(db: Db, raw_days: u32, days: u32) {
         if let Err(e) = maintenance(&db, raw_days, days).await {
             tracing::warn!("metrics maintenance failed: {e:#}");
         }
+        if let Err(e) = crate::cluster::maintenance(&db).await {
+            tracing::warn!("cluster timeline maintenance failed: {e:#}");
+        }
         if let Err(e) = crate::history::maintenance(&db).await {
             tracing::warn!("usage history maintenance failed: {e:#}");
         }

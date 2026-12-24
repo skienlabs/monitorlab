@@ -49,7 +49,7 @@ export function UsageHistory({
         />
       </div>
       <div className="grid grid-2">
-        <ChartCard title="CPU" accent="cpu" now={sr ? `${cpuFmt(last(sr.cpu) ?? 0)} · peak ${cpuFmt(peak(sr.cpu_max) ?? 0)}` : undefined}>
+        <ChartCard title="CPU" accent="cpu" now={sr && last(sr.cpu) != null ? cpuFmt(last(sr.cpu)!) : undefined} peak={sr && peak(sr.cpu_max) != null ? <>peak <b>{cpuFmt(peak(sr.cpu_max)!)}</b></> : undefined}>
           <TimeChart
             ts={ts}
             fmt={cpuFmt}
@@ -61,7 +61,7 @@ export function UsageHistory({
           />
           {kind === "pod" && limits && <div className="small faint" style={{ marginTop: 6 }}>{limitNote(limits.cpu_req, limits.cpu_lim, cpuFmt).slice(3)}</div>}
         </ChartCard>
-        <ChartCard title="Memory" accent="mem" now={sr ? `${bytes(last(sr.mem) ?? 0)} · peak ${bytes(peak(sr.mem_max) ?? 0)}` : undefined}>
+        <ChartCard title="Memory" accent="mem" now={sr && last(sr.mem) != null ? bytes(last(sr.mem)) : undefined} peak={sr && peak(sr.mem_max) != null ? <>peak <b>{bytes(peak(sr.mem_max))}</b></> : undefined}>
           <TimeChart
             ts={ts}
             fmt={(v) => bytes(v)}

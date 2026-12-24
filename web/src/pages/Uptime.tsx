@@ -1,7 +1,7 @@
 import { FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Activity, ChevronRight, Gauge, Globe2, Lock, MoreVertical, Pause, Pencil, Play, Plus, RotateCcw, Trash2, Zap } from "lucide-react";
-import { BigRing } from "../components/BigRing";
+import { Activity, ChevronRight, Gauge as GaugeIcon, Globe2, Lock, MoreVertical, Pause, Pencil, Play, Plus, RotateCcw, Trash2, Zap } from "lucide-react";
+import { Gauge } from "../components/Gauge";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { Dialog, Empty, ErrorBanner, Loading, Menu, Seg, Spinner, useConfirm, usePoll, useToast, Sorted } from "../components/ui";
@@ -69,7 +69,7 @@ function Beats({ recent }: { recent: Monitor["recent"] }) {
   const max = Math.max(1, ...recent.map((r) => r[2] ?? 0));
   return (
     <div className="beats" aria-label="Recent checks">
-      {Array.from({ length: Math.max(0, 60 - recent.length) }).map((_, i) => <i key={`e${i}`} className="empty" />)}
+      {Array.from({ length: Math.max(0, 60 - recent.length) }).map((_, i) => <i key={`e${i}`} className="none" />)}
       {recent.map(([t, ok, ms]) => (
         <i key={t} className={ok ? "ok" : "bad"} style={{ height: ok ? `${30 + ((ms ?? 0) / max) * 70}%` : "100%" }} title={`${dateTime(t)} · ${ok ? `${ms} ms` : "failed"}`} />
       ))}
@@ -250,47 +250,44 @@ export function UptimePage() {
       <div className="page-head">
         <div className="grow">
           <h1>Uptime</h1>
-          <div className="sub">Websites, APIs and ports checked from the hub — response time, uptime and SSL certificate expiry.</div>
+          <div className="sub">Websites, APIs and ports checked from the hub: response time, uptime and certificate expiry</div>
         </div>
         {can("alerts.manage") && <button className="btn filled" onClick={() => setEdit("new")}><Plus size={18} /> Add monitor</button>}
       </div>
       {data.length > 0 && (
-        <div className="grid grid-4 kpi-grid" style={{ marginBottom: 16 }}>
-          <div className="card kpi kpi2" data-accent="net">
-            <div className="label"><Globe2 size={16} /> Monitors</div>
-            <div className="value big">{data.length}</div>
-            <div className="chips">
-              <span className="kchip"><b>{data.filter((m) => m.state === "up").length}</b> up</span>
-              {data.some((m) => m.state === "degraded") && <span className="kchip"><b>{data.filter((m) => m.state === "degraded").length}</b> degraded</span>}
-              {data.some((m) => m.state === "paused") && <span className="kchip"><b>{data.filter((m) => m.state === "paused").length}</b> paused</span>}
-            </div>
+        <div className="band band-4" style={{ marginBottom: 14 }}>
+          <div data-accent="net">
+            <div className="lb"><Globe2 size={16} /> Monitors</div>
+            <div className="big" style={{ margin: "8px 0 2px" }}>{data.length}</div>
+            <div className="sub">{[["up", "up"], ["degraded", "degraded"], ["paused", "paused"]].map(([k, l]) => [data.filter((m) => m.state === k).length, l] as const).filter((x) => x[0] > 0).map(([n, l]) => `${n} ${l}`).join(", ")}</div>
           </div>
-          <div className={`card kpi kpi2 ${down ? "glow-crit" : ""}`} data-accent={down ? "crit" : "good"}>
-            <div className="label"><Activity size={16} /> {down ? "Down right now" : "All systems up"}</div>
-            <div className="value big">{down}</div>
-            <div className="chips">
-              {down ? data.filter((m) => m.state === "down").slice(0, 3).map((m) => <span key={m.id} className="kchip"><b>{m.name}</b></span>) : <span className="kchip">every monitor answering</span>}
-            </div>
+          <div data-accent={down ? "crit" : "good"} style={down ? { background: "var(--crit-soft)" } : undefined}>
+            <div className="lb"><Activity size={16} /> {down ? "Down right now" : "Down"}</div>
+            <div className="big" style={{ margin: "8px 0 2px" }}>{down}</div>
+            <div className="sub">{down ? <b>{data.filter((m) => m.state === "down").slice(0, 3).map((m) => m.name).join(", ")}{down > 3 ? ` and ${down - 3} more` : ""}</b> : "Every monitor answers"}</div>
           </div>
-          <div className="card kpi kpi2" data-accent={certSoon ? "warn" : "good"}>
-            <div className="label"><Lock size={16} /> Certificates expiring</div>
-            <div className="value big">{certSoon}</div>
-            <div className="chips">
+          <div data-accent={certSoon ? "warn" : "good"}>
+            <div className="lb"><Lock size={16} /> Certificates expiring</div>
+            <div className="big" style={{ margin: "8px 0 2px" }}>{certSoon}</div>
+            <div className="sub">
               {(() => {
                 const next = data.filter((m) => m.cert_expires).sort((a, b) => (a.cert_expires ?? 0) - (b.cert_expires ?? 0))[0];
-                return next ? <span className="kchip">next: <b>{next.name}</b> in <b>{Math.max(0, Math.floor(((next.cert_expires ?? 0) - Date.now()) / 86400000))}d</b></span> : <span className="kchip">no HTTPS monitors</span>;
+                return next ? <>next is <b>{next.name}</b> in {Math.max(0, Math.floor(((next.cert_expires ?? 0) - Date.now()) / 86400000))} days</> : "No HTTPS monitors";
               })()}
             </div>
           </div>
-          <div className="card kpi kpi2" data-accent="cpu">
-            <div className="label"><Gauge size={16} /> Average uptime · 30 days</div>
-            <div className="kpi-body">
-              <BigRing value={data.reduce((a, m) => a + (m.uptime_30d ?? 100), 0) / data.length} warn={99} crit={95} invert />
-              <div className="kpi-side">
-                <div className="value">{upPct(data.reduce((a, m) => a + (m.uptime_30d ?? 100), 0) / data.length)}</div>
-                <div className="foot">across {data.length} monitors</div>
-              </div>
-            </div>
+          <div data-accent="cpu">
+            <div className="lb"><GaugeIcon size={16} /> Average uptime, 30 days</div>
+            {(() => {
+              const known = data.filter((m) => m.uptime_30d != null);
+              const avg = known.length ? known.reduce((a, m) => a + (m.uptime_30d ?? 0), 0) / known.length : null;
+              return (
+                <div className="instr" style={{ marginTop: 2 }}>
+                  <Gauge value={avg} warn={99} crit={95} invert size={84} decimals={1} />
+                  <div className="side"><div className="sub">across {known.length} monitor{known.length === 1 ? "" : "s"}{(() => { const w = [...known].sort((a, b) => (a.uptime_30d ?? 0) - (b.uptime_30d ?? 0))[0]; return w && (w.uptime_30d ?? 100) < 100 ? <><br />lowest is <b>{w.name}</b>, {(w.uptime_30d ?? 0).toFixed((w.uptime_30d ?? 0) >= 99 ? 2 : 1)}%</> : null; })()}</div></div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}

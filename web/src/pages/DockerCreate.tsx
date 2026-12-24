@@ -1,3 +1,4 @@
+import { startTask } from "../tasks";
 import { useState } from "react";
 import { Download, Plus } from "lucide-react";
 import { rpc } from "../api";
@@ -47,16 +48,21 @@ function useRun(serverId: string, onDone: () => void, onClose: () => void) {
   return { busy, error, run };
 }
 
-export function PullImageDialog({ serverId, onClose, onDone }: { serverId: string; onClose: () => void; onDone: () => void }) {
+export function PullImageDialog({ serverId, onClose }: { serverId: string; onClose: () => void }) {
   const [image, setImage] = useState("");
-  const { busy, error, run } = useRun(serverId, onDone, onClose);
-  const go = () => image.trim() && run({ op: "docker_image_pull", image: image.trim() }, `Pulled ${image.trim()}`);
+  const [error, setError] = useState<string | null>(null);
+  const busy = false;
+  const go = () => {
+    const name = image.trim();
+    if (!name) return;
+    startTask({ serverId, label: `Pull ${name}`, steps: [{ op: "docker_image_pull", image: name }] }).then(onClose, (e) => setError(e.message));
+  };
   return (
-    <Form title="Pull an image" icon={<Download size={20} />} onClose={onClose} submit={go} label={busy ? "Pulling…" : "Pull"} busy={busy} error={error}>
+    <Form title="Pull an image" icon={<Download size={20} />} onClose={onClose} submit={go} label="Pull" busy={busy} error={error}>
       <div className="field">
         <label>Image</label>
         <input className="input" autoFocus placeholder="e.g. nginx:1.27 or ghcr.io/org/app:latest" value={image} onChange={(e) => setImage(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()} />
-        <span className="hint">Private registries use the credentials from `docker login` on that server. Large images can take a few minutes.</span>
+        <span className="hint">Private registries use the credentials from `docker login` on that server. The pull runs in the background.</span>
       </div>
     </Form>
   );

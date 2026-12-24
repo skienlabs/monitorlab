@@ -124,6 +124,7 @@ impl AgentConn {
                 let mut lean = m.clone();
                 lean.containers.clear();
                 lean.pods.clear();
+                lean.k8s_changes.clear();
                 lean.failed_services = self.failed_services.read().unwrap().clone();
                 lean.postgres = self.postgres.read().unwrap().clone();
                 *self.latest.write().unwrap() = Some(lean);
