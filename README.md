@@ -252,6 +252,7 @@ CPU and memory figures come from metrics-server, which k3s installs by default. 
 
 - **macOS**: CPU per process (was always 0 %) and disk activity are read directly from the system. Opened installers (`.dmg`) are no longer listed as disks.
 - The deploy workflow builds and tests the macOS agents when GitHub provides a Mac. Otherwise use `deploy/build-macos-agent.sh`, which now checks the sign-in first and accepts any password. An uploaded macOS agent that is older than the hub is no longer offered as an update.
+- Macs with Apple silicon update themselves (the hub did not recognise the name macOS uses for that processor).
 - Long lists of IPv6 addresses are folded, and a server added minutes ago explains why the 7 and 30 day charts are still empty.
 
 ## What is new in 1.4.1

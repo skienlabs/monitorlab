@@ -39,12 +39,22 @@ pub fn newer(a: &str, b: &str) -> bool {
 }
 
 pub fn file_for(h: &AgentHello) -> Option<&'static str> {
-    match (h.os, h.arch.as_str()) {
-        (OsFamily::Linux, "x86_64") => Some("monitorlab-agent-linux-amd64"),
-        (OsFamily::Linux, "aarch64") => Some("monitorlab-agent-linux-arm64"),
-        (OsFamily::Windows, "x86_64") => Some("monitorlab-agent-windows-amd64.exe"),
-        (OsFamily::MacOs, "aarch64") => Some("monitorlab-agent-macos-arm64"),
-        (OsFamily::MacOs, "x86_64") => Some("monitorlab-agent-macos-amd64"),
+    file_for_platform(h.os, &h.arch)
+}
+
+fn file_for_platform(os: OsFamily, arch: &str) -> Option<&'static str> {
+    // The same processor has two names: macOS says arm64 where Linux says aarch64.
+    let arm = match arch.to_ascii_lowercase().as_str() {
+        "aarch64" | "arm64" => true,
+        "x86_64" | "amd64" | "x64" => false,
+        _ => return None,
+    };
+    match (os, arm) {
+        (OsFamily::Linux, false) => Some("monitorlab-agent-linux-amd64"),
+        (OsFamily::Linux, true) => Some("monitorlab-agent-linux-arm64"),
+        (OsFamily::Windows, false) => Some("monitorlab-agent-windows-amd64.exe"),
+        (OsFamily::MacOs, true) => Some("monitorlab-agent-macos-arm64"),
+        (OsFamily::MacOs, false) => Some("monitorlab-agent-macos-amd64"),
         _ => None,
     }
 }
@@ -236,6 +246,19 @@ pub async fn put_settings(State(state): State<S>, user: AuthUser, Json(b): Json<
 
 #[cfg(test)]
 mod tests {
+    use super::{file_for_platform, OsFamily};
+
+    #[test]
+    fn every_name_of_a_processor_finds_its_agent() {
+        assert_eq!(file_for_platform(OsFamily::MacOs, "arm64"), Some("monitorlab-agent-macos-arm64"));
+        assert_eq!(file_for_platform(OsFamily::MacOs, "x86_64"), Some("monitorlab-agent-macos-amd64"));
+        assert_eq!(file_for_platform(OsFamily::Linux, "aarch64"), Some("monitorlab-agent-linux-arm64"));
+        assert_eq!(file_for_platform(OsFamily::Linux, "x86_64"), Some("monitorlab-agent-linux-amd64"));
+        assert_eq!(file_for_platform(OsFamily::Windows, "x86_64"), Some("monitorlab-agent-windows-amd64.exe"));
+        assert_eq!(file_for_platform(OsFamily::Windows, "arm64"), None);
+        assert_eq!(file_for_platform(OsFamily::Linux, "riscv64"), None);
+    }
+
     #[test]
     fn versions() {
         assert!(super::newer("1.3.0", "1.2.0"));
