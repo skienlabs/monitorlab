@@ -145,6 +145,12 @@ impl Collector {
             self.last_disk_io = cur;
             return (rd as f64, wr as f64);
         }
+        #[cfg(target_os = "macos")]
+        if let Some((r, w)) = crate::macos::disk_bytes() {
+            let d = self.last_disk_io.get("all").map(|(pr, pw)| (r.saturating_sub(*pr), w.saturating_sub(*pw))).unwrap_or_default();
+            self.last_disk_io = HashMap::from([("all".to_string(), (r, w))]);
+            return (d.0 as f64, d.1 as f64);
+        }
         let mut rd = 0u64;
         let mut wr = 0u64;
         let mut cur = HashMap::new();
@@ -241,6 +247,10 @@ impl Collector {
                     }
                 }
                 if skip_mount(&mount) {
+                    continue;
+                }
+                // An opened installer (.dmg), not a disk: always as full as it was made.
+                if cfg!(target_os = "macos") && mount.starts_with("/Volumes/") && d.is_read_only() {
                     continue;
                 }
             }
@@ -360,11 +370,28 @@ impl Collector {
         );
         let kind = ProcessRefreshKind::nothing().with_cpu().with_memory().with_user(sysinfo::UpdateKind::OnlyIfNotSet);
         sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+        #[cfg(target_os = "macos")]
+        let (cpu_before, cpu_at) = (crate::macos::process_cpu_ns(), Instant::now());
         std::thread::sleep(std::time::Duration::from_millis(800));
+        #[cfg(target_os = "macos")]
+        let (cpu_after, cpu_span) = (crate::macos::process_cpu_ns(), cpu_at.elapsed());
         // No separate CPU refresh here: sysinfo re-reads CPU times at the end of the process
         // scan, so process CPU % covers the same period as the process times.
         sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
         let ncpu = sys.cpus().len().max(1) as f32;
+
+        let cpu_of = |p: &sysinfo::Process| -> f32 {
+            #[cfg(target_os = "macos")]
+            {
+                let id = p.pid().as_u32();
+                match (cpu_before.get(&id), cpu_after.get(&id)) {
+                    (Some(a), Some(b)) => (b.saturating_sub(*a) as f64 / cpu_span.as_nanos() as f64 * 100.0) as f32,
+                    _ => 0.0,
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            p.cpu_usage()
+        };
 
         let users = sysinfo::Users::new_with_refreshed_list();
         let mut procs: Vec<Value> = sys
@@ -380,7 +407,7 @@ impl Collector {
                 json!({
                     "pid": pid.as_u32(),
                     "name": p.name().to_string_lossy(),
-                    "cpu": finite(p.cpu_usage() / ncpu),
+                    "cpu": finite(cpu_of(p) / ncpu),
                     "mem": p.memory(),
                     "user": user,
                     "start": p.start_time(),

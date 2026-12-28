@@ -49,13 +49,31 @@ pub fn file_for(h: &AgentHello) -> Option<&'static str> {
     }
 }
 
-/// Agent binaries uploaded to the data volume win over the ones baked into the image.
+/// Whether this binary is of the hub's own version (the version is a plain text constant in it).
+/// Remembered per file and modification time: the files are large and rarely change.
+fn is_current(path: &std::path::Path) -> bool {
+    type Seen = HashMap<std::path::PathBuf, (std::time::SystemTime, bool)>;
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+    let Ok(at) = std::fs::metadata(path).and_then(|m| m.modified()) else { return false };
+    if let Some((t, yes)) = SEEN.lock().unwrap().as_ref().and_then(|m| m.get(path).copied()) {
+        if t == at {
+            return yes;
+        }
+    }
+    let yes = std::fs::read(path).map(|b| memchr::memmem::find(&b, VERSION.as_bytes()).is_some()).unwrap_or(false);
+    SEEN.lock().unwrap().get_or_insert_with(HashMap::new).insert(path.to_path_buf(), (at, yes));
+    yes
+}
+
+/// Agent binaries uploaded to the data volume win over the ones baked into the image, unless they were
+/// built for an older version and the image has the right one.
 pub fn agent_path(state: &S, file: &str) -> std::path::PathBuf {
     let uploaded = state.cfg.data_dir.join("agents").join(file);
-    if uploaded.is_file() {
+    let bundled = state.cfg.agents_dir.join(file);
+    if uploaded.is_file() && (!bundled.is_file() || is_current(&uploaded)) {
         uploaded
     } else {
-        state.cfg.agents_dir.join(file)
+        bundled
     }
 }
 
@@ -126,6 +144,11 @@ pub async fn update_agent(state: &S, id: &str) -> Result<String, String> {
         return Ok(format!("already on {}", hello.agent_version));
     }
     let file = file_for(&hello).ok_or("no agent build for this platform")?;
+    // macOS agents are uploaded separately and can lag behind; the agent would download one only to refuse it.
+    let path = agent_path(state, file);
+    if file.contains("-macos-") && path.is_file() && !is_current(&path) {
+        return Err(format!("the macOS agent on this hub is older than {VERSION}. Build and upload the new one on a Mac with deploy/build-macos-agent.sh"));
+    }
     let sha = sha256_of(state, file).await.ok_or("agent binary is not bundled with this hub")?;
     let req = Request::SelfUpdate { file: file.into(), sha256: sha, version: VERSION.into() };
     match conn.rpc(req, Duration::from_secs(900)).await {

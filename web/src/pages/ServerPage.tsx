@@ -157,6 +157,7 @@ function OverviewTab({ s }: { s: Server }) {
     60_000,
   );
   const sync = `srv-${s.id}`;
+  const empty = s.online && (range === "7d" || range === "30d") ? "Nothing yet. This period fills in every 5 minutes; use 1h or 6h until then." : undefined;
   /** Highest sample in the selected range, with the moment it happened. */
   const peakOf = (key: string | string[], fmt: (v: number) => string, labels?: string[]): ReactNode => {
     const keys = Array.isArray(key) ? key : [key];
@@ -228,24 +229,25 @@ function OverviewTab({ s }: { s: Server }) {
 
       <div className="grid grid-2 chart-grid">
         <ChartCard title="CPU usage" accent="cpu" peak={peakOf("cpu", pctFmt)} now={pct(m?.cpu)}>
-          <TimeChart ts={ts} series={[{ label: "CPU", values: col("cpu"), color: "--accent-cpu" }]} fmt={pctFmt} yMax={100} thresholds={{ warn: 85, crit: 95 }} sync={sync} marks={marks ?? undefined} />
+          <TimeChart ts={ts} empty={empty} series={[{ label: "CPU", values: col("cpu"), color: "--accent-cpu" }]} fmt={pctFmt} yMax={100} thresholds={{ warn: 85, crit: 95 }} sync={sync} marks={marks ?? undefined} />
         </ChartCard>
         <ChartCard title="Memory usage" accent="mem" peak={peakOf("mem_pct", pctFmt)} now={m ? pct(ratio(m.mem_used, m.mem_total)) : "—"}>
-          <TimeChart ts={ts} series={[{ label: "Memory", values: col("mem_pct"), color: "--accent-mem", detail: col("mem_used").map((v) => (v == null ? null : bytes(v))) }]} fmt={pctFmt} yMax={100} thresholds={{ warn: 90, crit: 95 }} sync={sync} marks={marks ?? undefined} />
+          <TimeChart ts={ts} empty={empty} series={[{ label: "Memory", values: col("mem_pct"), color: "--accent-mem", detail: col("mem_used").map((v) => (v == null ? null : bytes(v))) }]} fmt={pctFmt} yMax={100} thresholds={{ warn: 90, crit: 95 }} sync={sync} marks={marks ?? undefined} />
         </ChartCard>
         {hasMssql && (
           <>
             <ChartCard title="SQL Server CPU" accent="sql" peak={peakOf("mssql_cpu", pctFmt)} now={pct(m?.mssql?.instances.reduce((a, i) => a + i.cpu, 0))}>
-              <TimeChart ts={ts} series={[{ label: "SQL Server", values: col("mssql_cpu"), color: "--accent-sql" }]} fmt={pctFmt} yMax={100} sync={sync} />
+              <TimeChart ts={ts} empty={empty} series={[{ label: "SQL Server", values: col("mssql_cpu"), color: "--accent-sql" }]} fmt={pctFmt} yMax={100} sync={sync} />
             </ChartCard>
             <ChartCard title="SQL Server memory" accent="sql" peak={peakOf("mssql_mem", bytesFmt)} now={bytes(m?.mssql?.instances.reduce((a, i) => a + i.mem, 0))}>
-              <TimeChart ts={ts} series={[{ label: "SQL Server", values: col("mssql_mem"), color: "--accent-sql" }]} fmt={bytesFmt} minTop={1048576} sync={sync} />
+              <TimeChart ts={ts} empty={empty} series={[{ label: "SQL Server", values: col("mssql_mem"), color: "--accent-sql" }]} fmt={bytesFmt} minTop={1048576} sync={sync} />
             </ChartCard>
           </>
         )}
         <ChartCard title="Network throughput" accent="net" defaultOpen={false} peak={peakOf(["net_rx", "net_tx"], rateFmt, ["↓ ", "↑ "])} now={<span style={{ fontSize: 15 }}>↓ {rate(m?.net_rx_bps)}&ensp;↑ {rate(m?.net_tx_bps)}</span>}>
           <TimeChart
             ts={ts}
+            empty={empty}
             series={[
               { label: "Received", values: col("net_rx"), color: "--series-1" },
               { label: "Sent", values: col("net_tx"), color: "--series-2" },
@@ -258,6 +260,7 @@ function OverviewTab({ s }: { s: Server }) {
         <ChartCard title="Disk I/O" accent="disk" defaultOpen={false} peak={peakOf(["disk_read", "disk_write"], rateFmt, ["R ", "W "])} now={<span style={{ fontSize: 15 }}>R {rate(m?.disk_read_bps)}&ensp;W {rate(m?.disk_write_bps)}</span>}>
           <TimeChart
             ts={ts}
+            empty={empty}
             series={[
               { label: "Read", values: col("disk_read"), color: "--series-1" },
               { label: "Write", values: col("disk_write"), color: "--series-2" },
@@ -270,10 +273,10 @@ function OverviewTab({ s }: { s: Server }) {
         {hasIis && (
           <>
             <ChartCard title="IIS worker CPU" accent="docker" defaultOpen={false} peak={peakOf("iis_cpu", pctFmt)} now={pct(m?.iis?.worker_cpu)}>
-              <TimeChart ts={ts} series={[{ label: "w3wp", values: col("iis_cpu"), color: "--accent-docker" }]} fmt={pctFmt} yMax={100} sync={sync} />
+              <TimeChart ts={ts} empty={empty} series={[{ label: "w3wp", values: col("iis_cpu"), color: "--accent-docker" }]} fmt={pctFmt} yMax={100} sync={sync} />
             </ChartCard>
             <ChartCard title="IIS worker memory" accent="docker" defaultOpen={false} peak={peakOf("iis_mem", bytesFmt)} now={bytes(m?.iis?.worker_mem)}>
-              <TimeChart ts={ts} series={[{ label: "w3wp", values: col("iis_mem"), color: "--accent-docker" }]} fmt={bytesFmt} minTop={1048576} sync={sync} />
+              <TimeChart ts={ts} empty={empty} series={[{ label: "w3wp", values: col("iis_mem"), color: "--accent-docker" }]} fmt={bytesFmt} minTop={1048576} sync={sync} />
             </ChartCard>
           </>
         )}
@@ -338,7 +341,7 @@ function OverviewTab({ s }: { s: Server }) {
                 {h?.cpu_model} · {h?.physical_cores ?? "?"} cores / {h?.cpu_cores} threads · {h?.arch}
               </dd>
               <dt>IP addresses</dt>
-              <dd className="mono">{h?.ips.join(", ") || "—"}</dd>
+              <dd className="mono"><Ips list={h?.ips ?? []} /></dd>
               <dt>Agent</dt>
               <dd>
                 v{h?.agent_version} · reports every {h?.interval_secs}s{s.remote && s.remote !== "local" ? ` · from ${s.remote}` : ""}
@@ -432,6 +435,17 @@ const GROUPS: { key: string; label: string; icon: ReactNode; keys: string[] }[] 
   { key: "docker", label: "Docker", icon: <BrandIcon brand="docker" size={17} />, keys: ["containers", "images", "volumes", "networks", "stacks", "cleanup"] },
   { key: "system", label: "System", icon: <Cog size={17} />, keys: ["services", "schedule", "syslogs"] },
 ];
+
+/** Macs and Windows collect many temporary IPv6 addresses: show the useful ones first. */
+function Ips({ list }: { list: string[] }) {
+  const [all, setAll] = useState(false);
+  if (!list.length) return <>—</>;
+  const v4 = list.filter((x) => !x.includes(":"));
+  const v6 = list.filter((x) => x.includes(":"));
+  const show = all ? list : [...v4, ...v6.slice(0, v6.length > 3 ? 1 : 3)];
+  const more = list.length - show.length;
+  return <>{show.join(", ")}{(more > 0 || all) && <button className="lnk" style={{ marginLeft: 8, fontFamily: "var(--font)" }} onClick={() => setAll((a) => !a)}>{all ? "fewer" : `${more} more`}</button>}</>;
+}
 
 /** The software is there, but the agent's own user has no access to it yet. */
 function NoAccess({ what }: { what: string }) {

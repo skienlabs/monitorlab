@@ -16,6 +16,10 @@ pub mod services;
 pub mod update;
 #[cfg(target_os = "linux")]
 pub mod diskstats;
+#[cfg(any(target_os = "macos", test))]
+mod ioreg;
+#[cfg(target_os = "macos")]
+pub mod macos;
 pub mod iis;
 pub mod install;
 pub mod mssql;

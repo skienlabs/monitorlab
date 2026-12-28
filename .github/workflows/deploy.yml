@@ -49,16 +49,20 @@ jobs:
       - name: Rust unit tests
         run: cargo test --workspace --locked
 
-  # Optional: macOS agents built on your own Mac (GitHub's hosted macOS runners are not available to this
-  # account). Register the Mac as a self-hosted runner, then set the repository variable MAC_RUNNER=true.
-  # Without it, build the agent on the Mac with deploy/build-macos-agent.sh, which uploads it to the hub.
+  # macOS agents need a Mac to build. If GitHub offers this account no Mac, or this job fails, the deploy goes on
+  # without them: build and upload them with deploy/build-macos-agent.sh instead.
   agent-macos:
-    if: ${{ vars.MAC_RUNNER == 'true' }}
-    runs-on: [self-hosted, macOS, ARM64]
+    # Set the repository variable MAC_RUNNER=true to use your own Mac (registered as a self-hosted runner).
+    runs-on: ${{ vars.MAC_RUNNER == 'true' && fromJSON('["self-hosted","macOS","ARM64"]') || 'macos-15' }}
     continue-on-error: true
+    timeout-minutes: 40
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
+
+      # Only a real Mac can tell whether the figures read from macOS are right.
+      - name: Test on macOS
+        run: cargo test --locked -p monitorlab-agent --lib macos -- --test-threads=1
 
       - name: Build macOS agents
         run: |
@@ -80,7 +84,7 @@ jobs:
 
   build-deploy:
     needs: [test, agent-macos]
-    # agent-macos is skipped unless a Mac runner is configured; that must not block the deploy.
+    # A failed or missing agent-macos must not block the deploy.
     if: ${{ !cancelled() && needs.test.result == 'success' }}
     runs-on: ubuntu-latest
 

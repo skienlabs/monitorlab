@@ -7,7 +7,9 @@
 
 use anyhow::{anyhow, bail, Result};
 use monitorlab_common::{AgentMsg, LogLine, ServiceActionKind, StreamData};
-use serde_json::{json, Value};
+#[cfg(any(target_os = "linux", windows))]
+use serde_json::json;
+use serde_json::Value;
 use tokio::sync::mpsc;
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -15,6 +17,7 @@ pub struct Services {
     host_root: Option<String>,
 }
 
+#[cfg(any(target_os = "linux", windows))]
 /// journald priority → (stream, text level) helpers shared by both platforms.
 fn line(ts: Option<String>, text: String, src: Option<String>, lvl: Option<u8>) -> LogLine {
     LogLine { ts, s: if lvl.map(|l| l <= 3).unwrap_or(false) { 2 } else { 1 }, text, src, lvl }

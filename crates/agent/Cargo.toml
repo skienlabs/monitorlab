@@ -50,6 +50,9 @@ tokio-util = { version = "0.7", features = ["compat"], optional = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 windows-service = "0.7"
 winreg = "0.52"

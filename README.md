@@ -248,6 +248,12 @@ Everything the console does in the cluster is done with the agent's own credenti
 
 CPU and memory figures come from metrics-server, which k3s installs by default. Credential plugins (`exec:` users, as used by EKS/GKE) aren't supported; use a service-account token or client certificate instead.
 
+## What is new in 1.4.2
+
+- **macOS**: CPU per process (was always 0 %) and disk activity are read directly from the system. Opened installers (`.dmg`) are no longer listed as disks.
+- The deploy workflow builds and tests the macOS agents when GitHub provides a Mac. Otherwise use `deploy/build-macos-agent.sh`, which now checks the sign-in first and accepts any password. An uploaded macOS agent that is older than the hub is no longer offered as an update.
+- Long lists of IPv6 addresses are folded, and a server added minutes ago explains why the 7 and 30 day charts are still empty.
+
 ## What is new in 1.4.1
 
 - **Automatic agent updates work again.** Agents since 1.3 asked for their update at an address the hub did not serve ("Update failed: hub returned 404"). The hub now serves it, so agents already installed update themselves without a visit to the server.

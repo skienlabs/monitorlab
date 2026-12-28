@@ -1818,7 +1818,7 @@ dependencies = [
 
 [[package]]
 name = "monitorlab-agent"
-version = "1.4.1"
+version = "1.4.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1828,6 +1828,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "hex",
+ "libc",
  "monitorlab-common",
  "portable-pty",
  "rand 0.8.8",
@@ -1857,7 +1858,7 @@ dependencies = [
 
 [[package]]
 name = "monitorlab-common"
-version = "1.4.1"
+version = "1.4.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1865,7 +1866,7 @@ dependencies = [
 
 [[package]]
 name = "monitorlab-hub"
-version = "1.4.1"
+version = "1.4.2"
 dependencies = [
  "anyhow",
  "argon2",
@@ -1876,6 +1877,7 @@ dependencies = [
  "futures-util",
  "hex",
  "lettre",
+ "memchr",
  "mime_guess",
  "monitorlab-agent",
  "monitorlab-common",
