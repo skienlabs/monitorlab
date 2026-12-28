@@ -248,6 +248,13 @@ Everything the console does in the cluster is done with the agent's own credenti
 
 CPU and memory figures come from metrics-server, which k3s installs by default. Credential plugins (`exec:` users, as used by EKS/GKE) aren't supported; use a service-account token or client certificate instead.
 
+## What is new in 1.4.1
+
+- **Automatic agent updates work again.** Agents since 1.3 asked for their update at an address the hub did not serve ("Update failed: hub returned 404"). The hub now serves it, so agents already installed update themselves without a visit to the server.
+- **Docker, k3s and other software installed after the agent is found by itself.** The agent looks again every 30 seconds. On servers installed (or re-set up with `sudo monitorlab-agent upgrade`) from 1.4.1 on, the systemd unit also adds the agent to the `docker` group and copies the k3s credentials at every start, as the installer does. To keep the agent from using them, set `enabled = false` under `[docker]` or `[kubernetes]` in `agent.toml`. Agents installed earlier show a Docker or Kubernetes tab with the command to run once.
+- **Uploading a macOS agent** (`deploy/build-macos-agent.sh`) no longer fails for files above 2 MB.
+- **Overview and side menu**: each tag is a drop-down that can be closed, remembered per browser. The small CPU and memory curves on the cards are gone.
+
 ## What is new in 1.4
 
 - **Kubernetes, complete**: a side menu with these sections.
@@ -328,7 +335,7 @@ pip install playwright && python -m playwright install chromium
 python3 tests/ui_walk.py --hub https://127.0.0.1:8443 --email admin@… --password '…' --out shots/
 ```
 
-The e2e suite has 222 checks (251 with `--k8s-mock-dir`). It covers authentication hardening (CSRF, origin checks, throttling, cookie flags), every Docker operation including terminal and log streams, rename and recreate (settings, networks and volumes kept), profiles, photos and sessions, the RBAC matrix, server scoping (by server and by tag, including uptime monitors), last-admin protection, enrollment with pinning and token reuse, server revocation, alert channels with real webhook delivery, and audit coverage. It cleans up everything it creates.
+The e2e suite has 226 checks (255 with `--k8s-mock-dir`). It covers authentication hardening (CSRF, origin checks, throttling, cookie flags), every Docker operation including terminal and log streams, rename and recreate (settings, networks and volumes kept), profiles, photos and sessions, the RBAC matrix, server scoping (by server and by tag, including uptime monitors), last-admin protection, enrollment with pinning and token reuse, server revocation, alert channels with real webhook delivery, and audit coverage. It cleans up everything it creates.
 
 ## Development
 

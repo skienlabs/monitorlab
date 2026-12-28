@@ -269,10 +269,19 @@ def v13_checks(hub, admin, sid, agent_bin=None):
     check("agent upload rejects unknown file names", code in (400, 404), (code, d))
     r = admin.s.put(hub + "/api/agent-binaries/monitorlab-agent-macos-arm64", data=b"not a binary", headers={"x-monitorlab-csrf": "1", "content-type": "application/octet-stream"})
     check("agent upload rejects files that are not binaries", r.status_code == 400, r.status_code)
+    # Larger than the general 2 MB limit, with the right signature for the wrong platform: refused for what it is, not for its size.
+    r = admin.s.put(hub + "/api/agent-binaries/monitorlab-agent-macos-arm64", data=b"\x7fELF" + b"0" * 20_000_000, headers={"x-monitorlab-csrf": "1", "content-type": "application/octet-stream"})
+    check("agent upload accepts files of a real size", r.status_code == 400 and "valid agent binary" in r.text, (r.status_code, r.text[:200]))
+    code, d = admin.post("/tags", {"name": "x" * 3_000_000})
+    check("other requests keep the 2 MB limit", code == 413, (code, str(d)[:100]))
     r = admin.s.put(hub + "/api/agent-binaries/monitorlab-agent-macos-arm64", data=b"x" * 2_000_000, headers={"content-type": "application/octet-stream"})
     check("agent upload needs the CSRF header", r.status_code == 403, r.status_code)
     r = rq.get(hub + "/download/install.sh", verify=False)
     check("installer script supports --upgrade", r.status_code == 200 and "--upgrade" in r.text and "upgrade" in r.text, r.status_code)
+    # Agents fetch updates below /api, installers from /download: both must hand out the same binary.
+    bins = [rq.get(f"{hub}{base}/monitorlab-agent-linux-amd64", verify=False) for base in ("/api/download", "/download")]
+    check("agents can fetch their update", all(b.status_code == 200 for b in bins) and bins[0].content == bins[1].content and bins[0].content[:4] == b"\x7fELF", [b.status_code for b in bins])
+    check("update download only serves agent files", rq.get(f"{hub}/api/download/monitorlab.db", verify=False).status_code == 404)
     up = subprocess.run([agent_bin, "upgrade", "--config", "/tmp/e2e-no-such-config.toml"], capture_output=True, text=True) if agent_bin else None
     check("agent upgrade without an existing enrollment is refused", up is None or (up.returncode != 0 and ("no existing configuration" in up.stderr or "must be run as root" in up.stderr)), up and up.stderr[-200:])
     # Shell on the server itself.

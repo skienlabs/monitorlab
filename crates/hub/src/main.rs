@@ -34,7 +34,6 @@ use rusqlite::{params, OptionalExtension};
 use rust_embed::RustEmbed;
 use serde_json::json;
 use tower_http::compression::CompressionLayer;
-use tower_http::limit::RequestBodyLimitLayer;
 
 use crate::config::HubConfig;
 use crate::db::Db;
@@ -142,7 +141,6 @@ fn router(state: S) -> Router {
         .route("/tasks/{id}", delete(tasks::remove))
         .route("/servers/{id}/k8s/timeline", get(cluster::timeline))
         .route("/servers/{id}/k8s/sizing", get(cluster::sizing))
-        .route("/server-sparks", get(cluster::sparks))
         .route("/servers/{id}/stream", get(api::server_stream))
         .route("/servers/{id}/enroll-token", post(api::new_enroll_token))
         .route("/users", get(api::list_users).post(api::create_user))
@@ -162,6 +160,8 @@ fn router(state: S) -> Router {
         .route("/hub/info", get(api::hub_info))
         .route("/agent/connect", get(agent_ws::connect))
         .route("/agent/enroll", get(agent_ws::enroll))
+        // Where agents fetch their updates. Every agent since 1.3 asks for this path; keep it.
+        .route("/download/{file}", get(api::download))
         .route("/health", get(|| async { Json(json!({ "ok": true })) }))
         .route("/branding", get(api::get_branding).put(api::put_branding))
         .fallback(api_not_found)
@@ -173,7 +173,8 @@ fn router(state: S) -> Router {
         .fallback(static_files)
         .layer(middleware::from_fn(security_headers))
         .layer(CompressionLayer::new())
-        .layer(RequestBodyLimitLayer::new(2 * 1024 * 1024))
+        // The usual limit; a route can raise it (agent binaries), which a RequestBodyLimitLayer here would undo.
+        .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024))
         .with_state(state)
 }
 

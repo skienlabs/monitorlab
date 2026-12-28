@@ -1,12 +1,14 @@
 import { ReactNode, useEffect, useState } from "react";
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
-import { Activity, Download, Globe2, Bell, BellRing, KeyRound, Menu as MenuIcon, SlidersHorizontal, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Server as ServerIcon, ShieldCheck, Sun, UserRound, Users } from "lucide-react";
+import { Activity, ChevronDown, Download, Globe2, Bell, BellRing, KeyRound, Menu as MenuIcon, SlidersHorizontal, LayoutGrid, LogOut, Monitor, Moon, ScrollText, Server as ServerIcon, ShieldCheck, Sun, UserRound, Users } from "lucide-react";
 import { AuthProvider, useAuth } from "./auth";
 import { BrandFooter, BrandProvider, useBrand } from "./brand";
 import { GeneralSettings } from "./pages/GeneralSettings";
 import { ThemeProvider, useTheme } from "./theme";
 import { ServersProvider, useServers } from "./servers";
-import { Avatar, ConfirmProvider, Loading, Menu, ToastProvider } from "./components/ui";
+import { Avatar, ConfirmProvider, Loading, Menu, ToastProvider, useFolded } from "./components/ui";
+import { StatusDot, TagGlyph } from "./components/Tag";
+import type { Server, Tag } from "./types";
 import { ForcedPassword, Login } from "./pages/Login";
 import { Overview } from "./pages/Overview";
 import { ServerPage } from "./pages/ServerPage";
@@ -117,6 +119,42 @@ function UserMenu() {
   );
 }
 
+/** The servers in the side menu: one drop-down per tag, a plain list without tags. */
+function NavServers({ servers }: { servers: Server[] }) {
+  const { tags } = useServers();
+  const fold = useFolded("monitorlab.nav.closed");
+  const item = (s: Server) => (
+    <NavLink key={s.id} to={`/servers/${s.id}`}>
+      <span style={{ marginLeft: 6, marginRight: 2, display: "inline-flex" }}><StatusDot s={s} /></span>
+      <span className="ellipsis" title={s.name}>{s.name}</span>
+    </NavLink>
+  );
+  const groups = tags.map((t) => ({ key: `t${t.id}`, tag: t as Tag | null, items: servers.filter((s) => s.tags?.includes(t.id)) })).filter((g) => g.items.length);
+  if (!groups.length) return <>{servers.map(item)}</>;
+  const rest = servers.filter((s) => !s.tags?.some((id) => tags.some((t) => t.id === id)));
+  if (rest.length) groups.push({ key: "none", tag: null, items: rest });
+  return (
+    <>
+      {groups.map((g) => {
+        const open = !fold.has(g.key);
+        const worst = ["critical", "warning"].find((x) => g.items.some((s) => s.status === x));
+        return (
+          <div key={g.key} className="nav-group">
+            <button aria-expanded={open} onClick={() => fold.toggle(g.key)}>
+              <ChevronDown size={15} className="chev" />
+              {g.tag && <span style={{ color: g.tag.color, display: "inline-flex", flex: "none" }}><TagGlyph tag={g.tag} size={14} /></span>}
+              <span className="ellipsis">{g.tag?.name ?? "Untagged"}</span>
+              {!open && worst && <StatusDot s={{ status: worst }} />}
+              <span className="count">{g.items.length}</span>
+            </button>
+            {open && g.items.map(item)}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 function Nav({ open }: { open: boolean }) {
   const { can } = useAuth();
   const { servers } = useServers();
@@ -136,12 +174,7 @@ function Nav({ open }: { open: boolean }) {
         <Globe2 size={20} /> Uptime
       </NavLink>
       {servers && servers.length > 0 && <div className="nav-section">Servers</div>}
-      {servers?.map((s) => (
-        <NavLink key={s.id} to={`/servers/${s.id}`}>
-          <span className={`dot ${s.status === "ok" ? "good" : s.status === "warning" ? "warn" : s.status === "critical" ? "crit" : ""}`} style={{ marginLeft: 6, marginRight: 2 }} />
-          <span className="ellipsis">{s.name}</span>
-        </NavLink>
-      ))}
+      {servers && <NavServers servers={servers} />}
       {(can("servers.manage") || can("users.manage") || can("audit.view") || can("alerts.manage")) && <div className="nav-section">Administration</div>}
       {can("alerts.manage") && (
         <NavLink to="/admin/alerts" data-accent="up">

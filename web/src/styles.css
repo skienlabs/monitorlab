@@ -814,9 +814,6 @@ tr.selected > td { background: color-mix(in srgb, var(--primary) 8%, transparent
 .disk-dots { display: flex; justify-content: center; gap: 4px; height: 5px; margin-top: 2px; }
 .disk-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--surface-3); }
 .disk-dots i.on { background: var(--text-2); }
-.traces { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.traces > div { min-width: 0; }
-.traces .cap { font-size: 11.5px; color: var(--text-3); display: flex; justify-content: space-between; margin-bottom: 2px; font-variant-numeric: tabular-nums; }
 .srv.offline .dials, .srv.offline .srv-name { opacity: .6; }
 
 /* disks */
@@ -1021,3 +1018,22 @@ button.lnk:hover { text-decoration: underline; }
 }
 /* A banner with only running text: flex would turn every word group into a column. */
 .banner:not(:has(> .grow, > ul, > svg, > .btn, > button)) { display: block; }
+/* These rows scroll sideways, which cuts off a ring drawn outside the button. */
+.tabs button:focus-visible, .subtabs button:focus-visible, .qtabs button:focus-visible, .rail button:focus-visible { outline-offset: -2px; border-radius: 8px; }
+/* tag drop-downs: overview groups and the side menu */
+.chev { flex: none; color: var(--text-3); transition: transform .15s; }
+[aria-expanded="false"] > .chev { transform: rotate(-90deg); }
+.srv-section-h { flex-wrap: wrap; }
+.srv-section-h .fold { display: inline-flex; align-items: center; gap: 10px; border: 0; background: none; color: inherit; font: inherit; padding: 4px 10px 4px 2px; margin-left: -4px; border-radius: 8px; cursor: pointer; }
+.srv-section-h .fold:hover:not(:disabled) { background: var(--hover); }
+.srv-section-h .fold:disabled { cursor: default; }
+.srv-section-h .fold:disabled .chev { visibility: hidden; }
+.fold-list { display: flex; flex-wrap: wrap; gap: 4px 16px; min-width: 0; font-size: 13px; font-weight: 400; }
+.fold-list a { display: inline-flex; align-items: center; gap: 7px; color: var(--text-2); }
+.fold-list a:hover { color: var(--text); }
+.nav-group { display: flex; flex-direction: column; gap: 1px; }
+.nav-group > button { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; flex: none; padding: 0 10px 0 6px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; text-align: left; }
+.nav-group > button:hover { background: var(--hover); }
+.nav-group > button .count { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--text-3); }
+.nav-group > a { padding-left: 18px; }
+@media (prefers-reduced-motion: reduce) { .chev { transition: none; } }

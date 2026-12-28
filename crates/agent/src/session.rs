@@ -1,7 +1,7 @@
 //! Transport-independent agent core: receives `HubMsg`s, produces `AgentMsg`s.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
@@ -60,14 +60,15 @@ pub enum StreamCtl {
 
 pub struct Agent {
     opts: AgentOptions,
-    docker: Option<DockerCtl>,
+    /// Filled in when Docker shows up, also long after the agent started.
+    docker: RwLock<Option<Arc<DockerCtl>>>,
     collector: Arc<Mutex<Collector>>,
     mssql: Arc<Mssql>,
     #[cfg(feature = "mssql-query")]
     sql: crate::sql::SqlSessions,
     postgres: Arc<crate::postgres::Postgres>,
     iis: Arc<Iis>,
-    kube: Option<Arc<crate::k8s::Kube>>,
+    kube: RwLock<Option<Arc<crate::k8s::Kube>>>,
     /// Set by `hello` when the Kubernetes API answered.
     kube_ok: std::sync::atomic::AtomicBool,
     services: crate::services::Services,
@@ -79,29 +80,30 @@ struct StreamHandle {
     task: JoinHandle<()>,
 }
 
+/// Keep what was there, add what is new.
+fn merge_capabilities(old: &Capabilities, mut new: Capabilities) -> Capabilities {
+    new.docker |= old.docker;
+    new.docker_version = new.docker_version.or_else(|| old.docker_version.clone());
+    new.kubernetes |= old.kubernetes;
+    new.kubernetes_version = new.kubernetes_version.or_else(|| old.kubernetes_version.clone());
+    new.mssql |= old.mssql;
+    new.iis |= old.iis;
+    new.services |= old.services;
+    new.system_logs |= old.system_logs;
+    new.schedule |= old.schedule;
+    new.docker_blocked &= !new.docker;
+    new.kubernetes_blocked &= !new.kubernetes;
+    new
+}
+
 impl Agent {
     pub fn new(opts: AgentOptions) -> Arc<Self> {
-        let docker = if opts.docker_enabled {
-            match DockerCtl::new(opts.docker_socket.clone()) {
-                Ok(d) => Some(d),
-                Err(e) => {
-                    tracing::info!("docker integration disabled: {e}");
-                    None
-                }
-            }
-        } else {
-            None
-        };
         let collector = Collector::new(opts.host_root.clone(), true);
-        let kube = crate::k8s::Kube::detect(&opts.k8s, opts.host_root.as_deref()).map(Arc::new);
-        if let Some(k) = &kube {
-            tracing::info!("kubernetes credentials found ({})", k.source);
-        }
         crate::update::cleanup();
         Arc::new(Self {
             services: crate::services::Services::new(opts.host_root.clone()),
             tick_no: Default::default(),
-            kube,
+            kube: Default::default(),
             kube_ok: Default::default(),
             #[cfg(feature = "mssql-query")]
             sql: Default::default(),
@@ -109,31 +111,64 @@ impl Agent {
             postgres: Arc::new(crate::postgres::Postgres::new(opts.postgres.clone())),
             iis: Arc::new(Iis::new(opts.iis_enabled)),
             collector: Arc::new(Mutex::new(collector)),
-            docker,
+            docker: Default::default(),
             opts,
         })
     }
 
-    pub async fn hello(&self) -> AgentHello {
-        let docker_version = match &self.docker {
+    /// Look for Docker and Kubernetes again if they were not there before.
+    fn find_runtimes(&self, first: bool) {
+        if self.opts.docker_enabled && self.docker.read().unwrap().is_none() {
+            // Fails as long as the socket does not exist.
+            match DockerCtl::new(self.opts.docker_socket.clone()) {
+                Ok(d) => *self.docker.write().unwrap() = Some(Arc::new(d)),
+                Err(e) if first => tracing::info!("docker not found yet: {e}"),
+                Err(_) => {}
+            }
+        }
+        if self.kube.read().unwrap().is_none() {
+            if let Some(k) = crate::k8s::Kube::detect(&self.opts.k8s, self.opts.host_root.as_deref(), !first) {
+                tracing::info!("kubernetes credentials found ({})", k.source);
+                *self.kube.write().unwrap() = Some(Arc::new(k));
+            }
+        }
+    }
+
+    /// What this server has. `first` = a new connection; later calls only log what changed.
+    pub async fn hello(&self, first: bool) -> AgentHello {
+        self.find_runtimes(first);
+        let docker = self.docker.read().unwrap().clone();
+        let kube = self.kube.read().unwrap().clone();
+        let docker_version = match &docker {
             Some(d) => d.version().await,
             None => None,
         };
-        let kube_version = match &self.kube {
+        let kube_version = match &kube {
             Some(k) => match tokio::time::timeout(Duration::from_secs(6), k.version()).await {
                 Ok(Ok(v)) => Some(v),
                 Ok(Err(e)) => {
-                    tracing::warn!("kubernetes API not usable: {e:#}");
+                    if first {
+                        tracing::warn!("kubernetes API not usable: {e:#}");
+                    }
                     None
                 }
                 Err(_) => {
-                    tracing::warn!("kubernetes API did not answer within 6s");
+                    if first {
+                        tracing::warn!("kubernetes API did not answer within 6s");
+                    }
                     None
                 }
             },
             None => None,
         };
-        self.kube_ok.store(kube_version.is_some(), std::sync::atomic::Ordering::Relaxed);
+        if first || kube_version.is_some() {
+            self.kube_ok.store(kube_version.is_some(), std::sync::atomic::Ordering::Relaxed);
+        }
+        let docker_blocked = match &docker {
+            Some(d) if docker_version.is_none() => d.blocked().await,
+            _ => false,
+        };
+        let kubernetes_blocked = kube.is_none() && self.opts.k8s.enabled != Some(false) && crate::k8s::k3s_locked(self.opts.host_root.as_deref());
         let services_ok = self.services.available().await;
         let logs_ok = self.services.logs_available().await;
         let can_update = self.opts.update.is_some();
@@ -161,6 +196,8 @@ impl Agent {
                 restart: can_update,
                 k8s_level: 2,
                 sql_client: cfg!(feature = "mssql-query"),
+                docker_blocked,
+                kubernetes_blocked,
             };
             let c = col.lock().unwrap_or_else(|e| e.into_inner());
             c.hello(caps, interval)
@@ -171,10 +208,16 @@ impl Agent {
 
     /// Serve one hub connection until `inbound` closes.
     pub async fn serve(self: Arc<Self>, mut inbound: mpsc::Receiver<HubMsg>, out: mpsc::Sender<AgentMsg>) {
-        let hello = self.hello().await;
+        let hello = self.hello(true).await;
+        let caps = hello.capabilities.clone();
         if out.send(AgentMsg::Hello(hello)).await.is_err() {
             return;
         }
+        let watch_task = {
+            let me = self.clone();
+            let out = out.clone();
+            tokio::spawn(async move { me.watch_capabilities(caps, out).await })
+        };
 
         let metrics_task = {
             let me = self.clone();
@@ -240,8 +283,36 @@ impl Agent {
         }
 
         metrics_task.abort();
+        watch_task.abort();
         for (_, h) in streams {
             h.task.abort();
+        }
+    }
+
+    /// Software installed or started after the agent (Docker, k3s, SQL Server…) shows up without a restart.
+    /// Nothing is taken away while connected: a service that is briefly down should not make its page vanish.
+    async fn watch_capabilities(self: Arc<Self>, mut known: Capabilities, out: mpsc::Sender<AgentMsg>) {
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            let mut hello = self.hello(false).await;
+            let next = merge_capabilities(&known, hello.capabilities);
+            if next == known {
+                continue;
+            }
+            // The systemd unit gives access to Docker and k3s when the agent starts, so start again, once:
+            // if access is still missing after that, it was already missing at the start.
+            let locked = (next.docker_blocked && !known.docker_blocked) || (next.kubernetes_blocked && !known.kubernetes_blocked);
+            if locked && self.opts.update.is_some() && std::env::var_os("MONITORLAB_SELF_GRANT").is_some() {
+                tracing::info!("Docker or k3s was installed; restarting to get access to it");
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                std::process::exit(0);
+            }
+            tracing::info!("capabilities changed (docker {}, kubernetes {}, sql server {})", next.docker, next.kubernetes, next.mssql);
+            known = next.clone();
+            hello.capabilities = next;
+            if out.send(AgentMsg::Hello(hello)).await.is_err() {
+                return;
+            }
         }
     }
 
@@ -265,7 +336,8 @@ impl Agent {
             let Ok(mut sample) = sample else { continue };
             let n = self.tick_no.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let every = |secs: u64| n % (secs / self.opts.interval_secs.max(1) as u64).max(1) == 0;
-            if let Some(d) = &self.docker {
+            let docker = self.docker.read().unwrap().clone();
+            if let Some(d) = &docker {
                 sample.docker = d.summary().await;
                 if self.opts.container_history {
                     d.ensure_live();
@@ -274,7 +346,8 @@ impl Agent {
                     }
                 }
             }
-            if let (Some(k), true) = (&self.kube, self.kube_ok.load(std::sync::atomic::Ordering::Relaxed)) {
+            let kube = self.kube.read().unwrap().clone();
+            if let (Some(k), true) = (&kube, self.kube_ok.load(std::sync::atomic::Ordering::Relaxed)) {
                 sample.k8s = k.summary().await;
                 sample.k8s_changes = k.take_changes();
                 if every(60) {
@@ -293,16 +366,16 @@ impl Agent {
         }
     }
 
-    fn kube(&self) -> Result<&crate::k8s::Kube> {
-        self.kube.as_deref().ok_or_else(|| anyhow!("Kubernetes was not found on this server"))
+    fn kube(&self) -> Result<Arc<crate::k8s::Kube>> {
+        self.kube.read().unwrap().clone().ok_or_else(|| anyhow!("Kubernetes was not found on this server"))
     }
 
     fn kube_arc(&self) -> Result<Arc<crate::k8s::Kube>> {
-        self.kube.clone().ok_or_else(|| anyhow!("Kubernetes was not found on this server"))
+        self.kube()
     }
 
-    fn docker(&self) -> Result<&DockerCtl> {
-        self.docker.as_ref().ok_or_else(|| anyhow!("Docker is not available on this server"))
+    fn docker(&self) -> Result<Arc<DockerCtl>> {
+        self.docker.read().unwrap().clone().ok_or_else(|| anyhow!("Docker is not available on this server"))
     }
 
     /// Run a closure that needs the shared collector on the blocking pool.

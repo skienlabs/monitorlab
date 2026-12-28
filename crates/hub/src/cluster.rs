@@ -189,37 +189,6 @@ pub async fn sizing(State(state): State<S>, user: AuthUser, Path(id): Path<Strin
     Ok(Json(json!({ "workloads": list, "metrics_available": pods["metrics_available"] })))
 }
 
-// ------------------------------------------------------------------ overview curves
-
-/// CPU and memory of the last hour, 30 points per server.
-pub async fn sparks(State(state): State<S>, user: AuthUser) -> ApiResult<Json<Value>> {
-    user.require(rbac::SERVERS_VIEW)?;
-    const N: i64 = 30;
-    const B: i64 = 120_000;
-    let end = now_ms() / B * B;
-    let start = end - (N - 1) * B;
-    let rows: Vec<(String, i64, f64, f64)> = state
-        .db
-        .run(move |c| {
-            let mut st = c.prepare_cached("SELECT agent_id, ts / ?2 * ?2 AS t, AVG(cpu), AVG(mem_pct) FROM metrics WHERE ts >= ?1 GROUP BY agent_id, t")?;
-            let v = st.query_map(params![start, B], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<Vec<_>, _>>()?;
-            Ok(v)
-        })
-        .await?;
-    let mut m: serde_json::Map<String, Value> = Default::default();
-    let blank = json!({ "cpu": vec![Value::Null; N as usize], "mem": vec![Value::Null; N as usize] });
-    for (id, t, cpu, mem) in rows {
-        let i = ((t - start) / B) as usize;
-        if i >= N as usize || !user.can_server(&id) {
-            continue;
-        }
-        let e = m.entry(id).or_insert_with(|| blank.clone());
-        e["cpu"][i] = json!((cpu * 10.0).round() / 10.0);
-        e["mem"][i] = json!((mem * 10.0).round() / 10.0);
-    }
-    Ok(Json(Value::Object(m)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

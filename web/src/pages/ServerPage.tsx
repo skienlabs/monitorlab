@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, ChevronDown, CalendarClock, BellRing, Wrench, Chevr
 import { api, openStream, rpc } from "../api";
 import { useAuth } from "../auth";
 import type { Metrics, Server } from "../types";
-import { ErrorBanner, Loading, Meter, Seg, Spinner, StatusChip, useLocalStorage, usePoll, Sorted } from "../components/ui";
+import { CopyButton, ErrorBanner, Loading, Meter, Seg, Spinner, StatusChip, useLocalStorage, usePoll, Sorted } from "../components/ui";
 import { ChartMark, TimeChart } from "../components/Chart";
 import { OsIcon, BrandIcon } from "../components/OsIcon";
 import { Gauge, Spark } from "../components/Gauge";
@@ -433,6 +433,19 @@ const GROUPS: { key: string; label: string; icon: ReactNode; keys: string[] }[] 
   { key: "system", label: "System", icon: <Cog size={17} />, keys: ["services", "schedule", "syslogs"] },
 ];
 
+/** The software is there, but the agent's own user has no access to it yet. */
+function NoAccess({ what }: { what: string }) {
+  const cmd = "sudo monitorlab-agent upgrade";
+  return (
+    <div className="card card-pad col" style={{ gap: 12, maxWidth: 680 }}>
+      <h3>{what} runs on this server, but the agent has no access to it</h3>
+      <div>It was probably installed after the agent. Run this once on the server:</div>
+      <div className="row" style={{ gap: 8 }}><pre className="code-block grow" style={{ margin: 0 }}>{cmd}</pre><CopyButton text={cmd} label="Copy command" /></div>
+      <div className="small muted">It sets the agent up again with its current registration, gives it access to Docker and k3s, and restarts it. This page changes by itself within a minute.</div>
+    </div>
+  );
+}
+
 /** What is wrong, one line each. Long lists stay out of the way until they are opened. */
 function Reasons({ list, critical, brief, link }: { list: string[]; critical: boolean; brief: boolean; link: (r: string) => (() => void) | null }) {
   const [all, setAll] = useState(false);
@@ -467,6 +480,8 @@ export function ServerPage() {
       { key: "networks", label: "Networks", icon: <Network size={17} />, show: !!caps?.docker && can("docker.view") },
       { key: "stacks", label: "Stacks", icon: <Layers3 size={17} />, show: !!caps?.docker && can("docker.view") },
       { key: "cleanup", label: "Storage & cleanup", icon: <Sparkles size={17} />, show: !!caps?.docker && can("docker.view") },
+      { key: "docker-setup", label: "Docker", icon: <BrandIcon brand="docker" size={17} />, show: !caps?.docker && !!caps?.docker_blocked && can("docker.view") },
+      { key: "k8s-setup", label: "Kubernetes", icon: <BrandIcon brand="kubernetes" size={17} />, show: !caps?.kubernetes && !!caps?.kubernetes_blocked && can("k8s.view") },
       { key: "k8s", label: "Kubernetes", icon: <BrandIcon brand="kubernetes" size={17} />, show: !!caps?.kubernetes && can("k8s.view") },
       { key: "services", label: "Services", icon: <Cog size={17} />, show: !!caps?.services && can("services.view") },
       { key: "schedule", label: "Scheduled", icon: <CalendarClock size={17} />, show: !!caps?.schedule && can("services.view") },
@@ -565,6 +580,8 @@ export function ServerPage() {
         </div>
       )}
 
+      {tab === "docker-setup" && <NoAccess what="Docker" />}
+      {tab === "k8s-setup" && <NoAccess what="Kubernetes (k3s)" />}
       {tab === "overview" && <OverviewTab s={s} />}
       {tab === "containers" && <ContainersTab s={s} />}
       {tab === "images" && <ImagesTab s={s} />}

@@ -73,7 +73,7 @@ pub enum OsFamily {
     Other,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Capabilities {
     pub docker: bool,
     #[serde(default)]
@@ -112,6 +112,12 @@ pub struct Capabilities {
     /// SQL Server databases can be browsed and queried with a SQL login.
     #[serde(default)]
     pub sql_client: bool,
+    /// Docker runs here, but the agent's user may not open its socket.
+    #[serde(default)]
+    pub docker_blocked: bool,
+    /// k3s runs here, but the agent has no copy of its credentials.
+    #[serde(default)]
+    pub kubernetes_blocked: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

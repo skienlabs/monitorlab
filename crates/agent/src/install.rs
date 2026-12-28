@@ -163,6 +163,15 @@ polkit.addRule(function(action, subject) {{\n\
         }
     }
 
+    // Docker or k3s installed after the agent: give access at the next start, the same way this installer does.
+    // These lines run as root, so they use fixed system commands only, never the agent's own (self-updated) binary.
+    let kube_copy = cfg_path.parent().unwrap_or(Path::new("/etc/monitorlab")).join("kubeconfig");
+    let grant = format!(
+        "Environment=MONITORLAB_SELF_GRANT=1\n\
+ExecStartPre=-+/bin/sh -c 'if getent group docker >/dev/null; then usermod -aG docker {SERVICE_USER}; fi'\n\
+ExecStartPre=-+/bin/sh -c 'if [ -f {K3S_KUBECONFIG} ]; then install -m 600 -o {SERVICE_USER} -g {SERVICE_USER} {K3S_KUBECONFIG} {}; fi'\n",
+        kube_copy.display()
+    );
     let supplementary = if groups.is_empty() { String::new() } else { format!("SupplementaryGroups={}\n", groups.join(" ")) };
     let unit = format!(
         "[Unit]\n\
@@ -170,6 +179,7 @@ Description=MonitorLab monitoring agent\n\
 After=network-online.target docker.service\n\
 Wants=network-online.target\n\n\
 [Service]\n\
+{grant}\
 ExecStart={BIN_PATH} run --config {cfg}\n\
 User={SERVICE_USER}\n\
 Group={SERVICE_USER}\n\
@@ -188,6 +198,11 @@ WantedBy=multi-user.target\n",
         cfg = cfg_path.display()
     );
     std::fs::write(UNIT_PATH, unit)?;
+    {
+        // It holds commands that run as root: never writable for others, whatever the umask was.
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(UNIT_PATH, std::fs::Permissions::from_mode(0o644))?;
+    }
     run("systemctl", &["daemon-reload"])?;
     let o = run("systemctl", &["enable", "--now", "monitorlab-agent"])?;
     if !o.status.success() {

@@ -88,6 +88,18 @@ impl DockerCtl {
         }
     }
 
+    /// The daemon's socket is there, but this user may not open it.
+    pub async fn blocked(&self) -> bool {
+        #[cfg(unix)]
+        {
+            matches!(tokio::net::UnixStream::connect(&self.socket).await, Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+
     pub async fn summary(&self) -> Option<DockerSummary> {
         let list = tokio::time::timeout(
             Duration::from_secs(5),

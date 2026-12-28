@@ -28,6 +28,8 @@ export function TagGlyph({ tag, size = 14 }: { tag: Pick<Tag, "icon">; size?: nu
 }
 
 /** A tag as a small coloured pill. Optional `count`, `active` and click handler make it a filter. */
+export const StatusDot = ({ s }: { s: { status: string } }) => <span className={`dot ${s.status === "ok" ? "good" : s.status === "warning" ? "warn" : s.status === "critical" ? "crit" : ""}`} />;
+
 export function TagChip({ tag, count, active, onClick, size = "md" }: { tag: Tag; count?: number; active?: boolean; onClick?: () => void; size?: "sm" | "md" }) {
   const style = { "--tag": tag.color } as React.CSSProperties;
   const cls = `tag-chip ${size} ${active ? "active" : ""} ${onClick ? "click" : ""}`;

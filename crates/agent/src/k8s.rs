@@ -223,9 +223,15 @@ fn tls_config(c: &Creds) -> Result<rustls::ClientConfig> {
     })
 }
 
+/// k3s is installed, but its credentials are for root only and the agent has no copy.
+pub fn k3s_locked(host_root: Option<&str>) -> bool {
+    matches!(std::fs::File::open(with_root(host_root, K3S_KUBECONFIG)), Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
 impl Kube {
     /// Find credentials: explicit config → `KUBECONFIG` → k3s → `~/.kube/config` → in-cluster.
-    pub fn detect(cfg: &K8sConfig, host_root: Option<&str>) -> Option<Kube> {
+    /// `quiet`: a repeated look; do not log the same trouble again.
+    pub fn detect(cfg: &K8sConfig, host_root: Option<&str>, quiet: bool) -> Option<Kube> {
         if cfg.enabled == Some(false) {
             return None;
         }
@@ -235,6 +241,10 @@ impl Kube {
         }
         if let Ok(p) = std::env::var("KUBECONFIG") {
             tried.extend(p.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
+        }
+        // The copy the installer and the systemd unit make for the agent's own user.
+        if let Some(dir) = crate::config::default_config_path().parent() {
+            tried.push(dir.join("kubeconfig"));
         }
         tried.push(with_root(host_root, K3S_KUBECONFIG));
         tried.push(with_root(host_root, "/root/.kube/config"));
@@ -251,12 +261,14 @@ impl Kube {
                     creds = Some(c);
                     break;
                 }
+                Err(_) if quiet => {}
                 Err(e) => tracing::warn!("kubernetes: {} not usable: {e:#}", p.display()),
             }
         }
         let creds = creds.or_else(in_cluster)?;
         match Self::build(creds, host_root) {
             Ok(k) => Some(k),
+            Err(_) if quiet => None,
             Err(e) => {
                 tracing::warn!("kubernetes integration disabled: {e:#}");
                 None

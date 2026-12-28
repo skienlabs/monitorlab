@@ -1,16 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Plus, ServerCog, ServerOff, TriangleAlert } from "lucide-react";
-import { api } from "../api";
+import { ChevronDown, Plus, ServerCog, ServerOff, TriangleAlert } from "lucide-react";
 import { useServers } from "../servers";
 import { Layers } from "lucide-react";
 import { useAuth } from "../auth";
-import { ErrorBanner, Loading, SearchBox, Seg, StatusChip, usePoll } from "../components/ui";
-import { Gauge, Spark } from "../components/Gauge";
+import { ErrorBanner, Loading, SearchBox, Seg, StatusChip, useFolded } from "../components/ui";
+import { Gauge } from "../components/Gauge";
 import { OsIcon, BrandIcon } from "../components/OsIcon";
 import { ago, duration, pct, ratio } from "../format";
 import type { Server, Tag } from "../types";
-import { TagChip } from "../components/Tag";
+import { StatusDot, TagChip } from "../components/Tag";
 
 type Filter = "all" | "issues" | "linux" | "windows";
 
@@ -65,12 +64,7 @@ function osTone(s: Server) {
   return "os-linux";
 }
 
-interface Trace {
-  cpu: (number | null)[];
-  mem: (number | null)[];
-}
-
-function ServerCard({ s, tags, trace }: { s: Server; tags: Tag[]; trace?: Trace }) {
+function ServerCard({ s, tags }: { s: Server; tags: Tag[] }) {
   const m = s.latest;
   const mem = m ? ratio(m.mem_used, m.mem_total) : 0;
   const caps = s.hello?.capabilities;
@@ -103,19 +97,11 @@ function ServerCard({ s, tags, trace }: { s: Server; tags: Tag[]; trace?: Trace 
       )}
 
       {s.online && m ? (
-        <>
-          <div className="dials">
-            <Dial value={m.cpu} label="CPU" accent="cpu" warn={85} crit={95} />
-            <Dial value={mem} label="Memory" accent="mem" warn={90} crit={95} />
-            <DiskRing s={s} />
-          </div>
-          {trace && (
-            <div className="traces" aria-hidden>
-              <div><div className="cap"><span>CPU, last hour</span></div><Spark values={trace.cpu} color="var(--accent-cpu)" max={100} height={24} /></div>
-              <div><div className="cap"><span>Memory</span></div><Spark values={trace.mem} color="var(--accent-mem)" max={100} height={24} /></div>
-            </div>
-          )}
-        </>
+        <div className="dials">
+          <Dial value={m.cpu} label="CPU" accent="cpu" warn={85} crit={95} />
+          <Dial value={mem} label="Memory" accent="mem" warn={90} crit={95} />
+          <DiskRing s={s} />
+        </div>
       ) : (
         <div className="small muted srv-idle">{s.enrolled ? `Last seen ${ago(s.last_seen_at)}` : "Install the agent from Servers & agents to start monitoring."}</div>
       )}
@@ -149,12 +135,15 @@ function ServerCard({ s, tags, trace }: { s: Server; tags: Tag[]; trace?: Trace 
 export function Overview() {
   const { servers, error, reload, tags } = useServers();
   const { can } = useAuth();
-  const { data: sparks } = usePoll(() => api<Record<string, Trace>>("/server-sparks"), [], 60_000);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [tagSel, setTagSel] = useState<number | null>(null);
   const [grouped, setGrouped] = useState<boolean>(() => localStorage.getItem("ml.group") !== "0");
   const toggleGroup = () => setGrouped((g) => { try { localStorage.setItem("ml.group", g ? "0" : "1"); } catch {} return !g; });
+
+  const fold = useFolded("monitorlab.overview.closed");
+  // While searching or filtering, a closed group would hide the matches.
+  const searching = !!q.trim() || filter !== "all" || tagSel !== null;
 
   const counts = useMemo(() => {
     const c = { total: 0, ok: 0, warn: 0, offline: 0 };
@@ -254,6 +243,11 @@ export function Overview() {
             <Layers size={16} /> Group by tag
           </button>
         )}
+        {grouped && sections.length > 1 && !searching && (
+          <button className="btn sm" onClick={() => fold.set(sections.some((x) => !fold.has(x.key)) ? sections.map((x) => x.key) : [])}>
+            {sections.some((x) => !fold.has(x.key)) ? "Close all" : "Open all"}
+          </button>
+        )}
       </div>
       {tags.length > 0 && (
         <div className="tag-row">
@@ -277,24 +271,37 @@ export function Overview() {
           </div>
         </div>
       ) : (
-        sections.map((sec) => (
+        sections.map((sec) => {
+          const headed = sections.length > 1 || !!sec.tag;
+          const open = !headed || searching || !fold.has(sec.key);
+          const bad = sec.items.filter((x) => x.status === "critical" || x.status === "warning").length;
+          return (
           <section key={sec.key} className="srv-section">
-            {(sections.length > 1 || sec.tag) && (
-              <h2 className="srv-section-h" style={{ "--tag": sec.tag?.color ?? "#64748b" } as React.CSSProperties}>
-                {sec.tag ? <TagChip tag={sec.tag} /> : <span className="small muted">Untagged</span>}
-                <span className="small muted">{sec.items.length} server{sec.items.length === 1 ? "" : "s"}</span>
-                {sec.items.some((x) => x.status === "critical" || x.status === "warning") && (
-                  <span className="small" style={{ color: "var(--warn-text)" }}>{sec.items.filter((x) => x.status === "critical" || x.status === "warning").length} need attention</span>
+            {headed && (
+              <h2 className="srv-section-h">
+                <button className="fold" aria-expanded={open} disabled={searching} onClick={() => fold.toggle(sec.key)} title={open ? "Close this group" : "Open this group"}>
+                  <ChevronDown size={18} className="chev" />
+                  {sec.tag ? <TagChip tag={sec.tag} /> : <span>Untagged</span>}
+                  <span className="small muted">{sec.items.length} server{sec.items.length === 1 ? "" : "s"}</span>
+                  {bad > 0 && <span className="small" style={{ color: "var(--warn-text)" }}>{bad} need{bad === 1 ? "s" : ""} attention</span>}
+                </button>
+                {!open && (
+                  <span className="fold-list">
+                    {sec.items.map((s) => <Link key={s.id} to={`/servers/${s.id}`}><StatusDot s={s} />{s.name}</Link>)}
+                  </span>
                 )}
               </h2>
             )}
-            <div className="server-grid">
-              {sec.items.map((s) => (
-                <ServerCard key={s.id} s={s} trace={sparks?.[s.id]} tags={sec.tag ? tags.filter((t) => t.id !== sec.tag!.id) : tags} />
-              ))}
-            </div>
+            {open && (
+              <div className="server-grid">
+                {sec.items.map((s) => (
+                  <ServerCard key={s.id} s={s} tags={sec.tag ? tags.filter((t) => t.id !== sec.tag!.id) : tags} />
+                ))}
+              </div>
+            )}
           </section>
-        ))
+          );
+        })
       )}
     </div>
   );

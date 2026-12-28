@@ -429,6 +429,16 @@ export function usePoll<T>(fn: () => Promise<T>, deps: unknown[], intervalMs = 0
   return { data, error, loading, reload: load, setData };
 }
 
+/** Which groups the user has closed, remembered in this browser. */
+export function useFolded(key: string) {
+  const [closed, set] = useLocalStorage<string[]>(key, []);
+  return {
+    has: (k: string) => closed.includes(k),
+    toggle: (k: string) => set(closed.includes(k) ? closed.filter((x) => x !== k) : [...closed, k]),
+    set,
+  };
+}
+
 export function useLocalStorage<T>(key: string, initial: T): [T, (v: T) => void] {
   const [v, setV] = useState<T>(() => {
     try {
